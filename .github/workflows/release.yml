@@ -174,7 +174,7 @@ jobs:
           printf '%s\n' '<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" xmlns:dc="http://purl.org/dc/elements/1.1/">' >> _site/appcast.xml
           printf '%s\n' '  <channel>' >> _site/appcast.xml
           printf '%s\n' '    <title>BarSignal Updates</title>' >> _site/appcast.xml
-          printf '%s\n' '    <link>https://rselbach.github.io/barsignal/appcast.xml</link>' >> _site/appcast.xml
+          printf '%s\n' '    <link>https://rselbach.github.io/BarSignal/appcast.xml</link>' >> _site/appcast.xml
           printf '%s\n' '    <description>BarSignal app updates</description>' >> _site/appcast.xml
           printf '%s\n' '    <language>en</language>' >> _site/appcast.xml
           printf '%s\n' '    <item>' >> _site/appcast.xml

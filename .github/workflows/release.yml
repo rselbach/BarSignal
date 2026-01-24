@@ -85,6 +85,15 @@ jobs:
 
           install_name_tool -add_rpath @executable_path/../Frameworks "${CONTENTS}/MacOS/BarSignal"
 
+          # Create app icon
+          ICONSET="${CONTENTS}/Resources/AppIcon.iconset"
+          mkdir -p "${ICONSET}"
+          for f in Sources/Assets.xcassets/AppIcon.appiconset/icon_*.png; do
+            cp "$f" "${ICONSET}/$(basename "$f")"
+          done
+          iconutil -c icns "${ICONSET}" -o "${CONTENTS}/Resources/AppIcon.icns"
+          rm -rf "${ICONSET}"
+
       - name: Sign app bundle
         run: |
           codesign --force --options runtime --deep \

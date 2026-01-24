@@ -14,6 +14,8 @@
     <true/>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>SUFeedURL</key>
     <string>https://rselbach.github.io/BarSignal/appcast.xml</string>
     <key>SUPublicEDKey</key>

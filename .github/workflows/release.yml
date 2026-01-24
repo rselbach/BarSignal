@@ -231,3 +231,69 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+
+  update-homebrew:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set version
+        id: version
+        run: echo "version=${GITHUB_REF#refs/tags/v}" >> "$GITHUB_OUTPUT"
+
+      - name: Wait for release assets
+        run: sleep 10
+
+      - name: Download DMG and compute SHA256
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          curl -L -o BarSignal.dmg \
+            "https://github.com/rselbach/barsignal/releases/download/v${VERSION}/BarSignal-${VERSION}.dmg"
+          SHA256=$(sha256sum BarSignal.dmg | cut -d' ' -f1)
+          echo "sha256=${SHA256}" >> "$GITHUB_OUTPUT"
+        id: sha
+
+      - name: Checkout homebrew-tap
+        uses: actions/checkout@v4
+        with:
+          repository: rselbach/homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: homebrew-tap
+
+      - name: Update cask
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          SHA256="${{ steps.sha.outputs.sha256 }}"
+          mkdir -p homebrew-tap/Casks
+
+          cat > homebrew-tap/Casks/barsignal.rb << 'EOF'
+          cask "barsignal" do
+            version "VERSION_PLACEHOLDER"
+            sha256 "SHA256_PLACEHOLDER"
+
+            url "https://github.com/rselbach/barsignal/releases/download/v#{version}/BarSignal-#{version}.dmg"
+            name "BarSignal"
+            desc "Menu bar app that shows a visual signal for configurable events"
+            homepage "https://github.com/rselbach/BarSignal"
+
+            depends_on macos: ">= :sonoma"
+
+            app "BarSignal.app"
+
+            zap trash: [
+              "~/Library/Preferences/com.selbach.BarSignal.plist",
+            ]
+          end
+          EOF
+
+          sed -i "s/VERSION_PLACEHOLDER/${VERSION}/g" homebrew-tap/Casks/barsignal.rb
+          sed -i "s/SHA256_PLACEHOLDER/${SHA256}/g" homebrew-tap/Casks/barsignal.rb
+
+      - name: Commit and push
+        working-directory: homebrew-tap
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add Casks/barsignal.rb
+          git commit -m "Update barsignal to ${{ steps.version.outputs.version }}"
+          git push

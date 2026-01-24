@@ -7,7 +7,6 @@ import os
 final class UpdaterController: ObservableObject {
     private var updaterController: SPUStandardUpdaterController?
     private let logger = Logger(subsystem: "com.rselbach.barsignal", category: "UpdaterController")
-    private var cancellables = Set<AnyCancellable>()
 
     @Published var canCheckForUpdates = false
 

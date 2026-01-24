@@ -82,25 +82,14 @@ class NetworkMonitor: ObservableObject {
     }
 
     struct NetworkInfo {
-        let localIP: String
+        let interfaces: [(name: String, addresses: [String])]
         let publicIP: String?
         let interfaceName: String
         let bytesIn: UInt64
         let bytesOut: UInt64
-        let uptime: TimeInterval?
 
         var bytesInFormatted: String { formatBytes(bytesIn) }
         var bytesOutFormatted: String { formatBytes(bytesOut) }
-
-        var uptimeFormatted: String? {
-            guard let uptime else { return nil }
-            let hours = Int(uptime) / 3600
-            let minutes = (Int(uptime) % 3600) / 60
-            if hours > 0 {
-                return "\(hours)h \(minutes)m"
-            }
-            return "\(minutes)m"
-        }
 
         private func formatBytes(_ bytes: UInt64) -> String {
             let units = ["B", "KB", "MB", "GB", "TB"]
@@ -134,8 +123,10 @@ class NetworkMonitor: ObservableObject {
     func refresh() async {
         await updateWiFiInfo()
 
-        async let router: Void = updateRouterStats()
-        async let internet: Void = updateInternetStats()
+        let gateways = await ops.getDefaultGateways()
+
+        async let router: Void = updateRouterStats(gateways: gateways)
+        async let internet: Void = updateInternetStats(gateways: gateways)
         async let dns: Void = updateDNSStats()
         async let network: Void = updateNetworkInfo()
 
@@ -225,8 +216,8 @@ class NetworkMonitor: ObservableObject {
         return nil
     }
 
-    private func updateRouterStats() async {
-        guard let gateway = await ops.getDefaultGateway() else {
+    private func updateRouterStats(gateways: NetworkOperations.DefaultGateways) async {
+        guard let gateway = gateways.ipv4 ?? gateways.ipv6 else {
             routerStats = nil
             return
         }
@@ -244,8 +235,13 @@ class NetworkMonitor: ObservableObject {
         }
     }
 
-    private func updateInternetStats() async {
-        let host = "1.1.1.1"
+    private func updateInternetStats(gateways: NetworkOperations.DefaultGateways) async {
+        guard gateways.ipv4 != nil || gateways.ipv6 != nil else {
+            internetStats = nil
+            return
+        }
+
+        let host = gateways.ipv4 != nil ? "1.1.1.1" : "2606:4700:4700::1111"
         let ping = await ops.pingHost(host)
 
         if var existing = internetStats, existing.ip == host {
@@ -279,11 +275,7 @@ class NetworkMonitor: ObservableObject {
     }
 
     private func updateNetworkInfo() async {
-        guard let localIP = await ops.getLocalIP() else {
-            networkInfo = nil
-            return
-        }
-
+        let interfaces = await ops.getActiveInterfaceAddresses()
         let interfaceName = await ops.getPrimaryInterface()
 
         var publicIP: String?
@@ -298,15 +290,13 @@ class NetworkMonitor: ObservableObject {
         }
 
         let stats = await ops.getInterfaceStats(interfaceName)
-        let uptime = await ops.getInterfaceUptime(interfaceName)
 
         networkInfo = NetworkInfo(
-            localIP: localIP,
+            interfaces: interfaces,
             publicIP: publicIP,
             interfaceName: interfaceName,
             bytesIn: stats.bytesIn,
-            bytesOut: stats.bytesOut,
-            uptime: uptime
+            bytesOut: stats.bytesOut
         )
     }
 }

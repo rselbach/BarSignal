@@ -128,23 +128,34 @@ struct NetworkMenuView: View {
                 Text("· \(network.interfaceName)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                if let uptime = network.uptimeFormatted {
-                    Spacer()
-                    Image(systemName: "clock")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    Text(uptime)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
             }
 
             HStack {
-                Text("Local IP")
+                Text("Local IPs")
                     .foregroundStyle(.secondary)
                     .frame(width: 70, alignment: .leading)
-                Text(network.localIP)
-                    .font(.system(.body, design: .monospaced))
+                Menu {
+                    if network.interfaces.isEmpty {
+                        Text("No active interfaces")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(network.interfaces, id: \.name) { iface in
+                        Menu(iface.name) {
+                            ForEach(iface.addresses, id: \.self) { address in
+                                Button {
+                                    copyToPasteboard(address)
+                                } label: {
+                                    Text(address)
+                                        .font(.system(.body, design: .monospaced))
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    Text("Show")
+                        .font(.system(.body, weight: .medium))
+                }
+                .menuStyle(.borderlessButton)
                 Spacer()
             }
 
@@ -154,12 +165,7 @@ struct NetworkMenuView: View {
                     .frame(width: 70, alignment: .leading)
                 if let publicIP = network.publicIP {
                     Button {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(publicIP, forType: .string)
-                        copiedIP = true
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                            copiedIP = false
-                        }
+                        copyToPasteboard(publicIP, showIndicator: true)
                     } label: {
                         HStack(spacing: 4) {
                             Text(publicIP)
@@ -392,6 +398,17 @@ struct NetworkMenuView: View {
         case 0..<50: return .green
         case 50..<100: return .yellow
         default: return .orange
+        }
+    }
+
+    private func copyToPasteboard(_ value: String, showIndicator: Bool = false) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(value, forType: .string)
+        if showIndicator {
+            copiedIP = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                copiedIP = false
+            }
         }
     }
 }

@@ -15,6 +15,11 @@ actor NetworkOperations {
         let bytesOut: UInt64
     }
 
+    struct DefaultGateways: Sendable {
+        let ipv4: String?
+        let ipv6: String?
+    }
+
     func getWiFiSnapshotFromSystemProfiler() -> WiFiSnapshot? {
         let output = runProcess(
             "/usr/sbin/system_profiler",
@@ -92,18 +97,49 @@ actor NetworkOperations {
         )
     }
 
-    func getDefaultGateway() -> String? {
+    func getDefaultGateways() -> DefaultGateways {
         guard let output = runProcess("/usr/sbin/netstat", arguments: ["-nr"]) else {
-            return nil
+            return DefaultGateways(ipv4: nil, ipv6: nil)
         }
 
+        enum AddressFamily {
+            case ipv4
+            case ipv6
+        }
+
+        var currentFamily: AddressFamily?
+        var ipv4: String?
+        var ipv6: String?
+
         for line in output.components(separatedBy: "\n") {
-            let parts = line.split(separator: " ", omittingEmptySubsequences: true)
-            if parts.count >= 2 && parts[0] == "default" {
-                return String(parts[1])
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("Internet6:") {
+                currentFamily = .ipv6
+                continue
+            }
+            if trimmed.hasPrefix("Internet:") {
+                currentFamily = .ipv4
+                continue
+            }
+
+            let parts = trimmed.split(separator: " ", omittingEmptySubsequences: true)
+            guard parts.count >= 2, parts[0] == "default" else { continue }
+
+            switch currentFamily {
+            case .ipv4:
+                if ipv4 == nil {
+                    ipv4 = String(parts[1])
+                }
+            case .ipv6:
+                if ipv6 == nil {
+                    ipv6 = String(parts[1])
+                }
+            case .none:
+                break
             }
         }
-        return nil
+
+        return DefaultGateways(ipv4: ipv4, ipv6: ipv6)
     }
 
     func getFirstDNS() -> String? {
@@ -124,7 +160,15 @@ actor NetworkOperations {
     }
 
     func pingHost(_ host: String) -> Double? {
-        guard let output = runProcess("/sbin/ping", arguments: ["-c", "1", "-t", "2", host]) else {
+        let isIPv6 = host.contains(":")
+        let executable = isIPv6 ? "/sbin/ping6" : "/sbin/ping"
+        var arguments = ["-c", "1"]
+        if !isIPv6 {
+            arguments.append(contentsOf: ["-t", "2"])
+        }
+        arguments.append(host)
+
+        guard let output = runProcess(executable, arguments: arguments, timeout: 3) else {
             return nil
         }
 
@@ -147,37 +191,88 @@ actor NetworkOperations {
         return Date().timeIntervalSince(start) * 1000
     }
 
-    func getLocalIP() -> String? {
-        guard let output = runProcess("/sbin/ifconfig", arguments: ["en0"]) else {
-            return nil
+    func getActiveInterfaceAddresses() -> [(name: String, addresses: [String])] {
+        guard let output = runProcess("/sbin/ifconfig", arguments: ["-a"]) else {
+            return []
+        }
+
+        var results: [(name: String, addresses: [String])] = []
+
+        var currentName: String?
+        var currentAddresses: [String] = []
+        var currentFlags = Set<String>()
+        var statusActive: Bool?
+        var isLoopback = false
+
+        func finalizeCurrent() {
+            guard let name = currentName else { return }
+            let isActive = statusActive ?? (currentFlags.contains("UP") && currentFlags.contains("RUNNING"))
+            if isActive && !isLoopback && !currentAddresses.isEmpty {
+                let deduped = Array(Set(currentAddresses)).sorted()
+                results.append((name: name, addresses: deduped))
+            }
         }
 
         for line in output.components(separatedBy: "\n") {
+            if line.isEmpty { continue }
+            if !line.hasPrefix(" ") && !line.hasPrefix("\t") && line.contains(":") {
+                finalizeCurrent()
+
+                let name = line.split(separator: ":", maxSplits: 1).first.map(String.init)
+                currentName = name
+                currentAddresses = []
+                statusActive = nil
+                currentFlags = []
+
+                if let flagsStart = line.range(of: "<"), let flagsEnd = line.range(of: ">", range: flagsStart.upperBound..<line.endIndex) {
+                    let flagsString = line[flagsStart.upperBound..<flagsEnd.lowerBound]
+                    currentFlags = Set(flagsString.split(separator: ",").map { String($0) })
+                }
+
+                isLoopback = currentFlags.contains("LOOPBACK") || name == "lo0"
+                continue
+            }
+
             let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("inet ") && !trimmed.contains("127.0.0.1") {
-                let parts = trimmed.split(separator: " ")
+
+            if trimmed.hasPrefix("status:") {
+                let status = trimmed.replacingOccurrences(of: "status:", with: "").trimmingCharacters(in: .whitespaces)
+                statusActive = status == "active"
+                continue
+            }
+
+            if trimmed.hasPrefix("inet6 ") {
+                let parts = trimmed.split(separator: " ", omittingEmptySubsequences: true)
                 if parts.count >= 2 {
-                    return String(parts[1])
+                    currentAddresses.append(String(parts[1]))
+                }
+                continue
+            }
+
+            if trimmed.hasPrefix("inet ") {
+                let parts = trimmed.split(separator: " ", omittingEmptySubsequences: true)
+                if parts.count >= 2 {
+                    currentAddresses.append(String(parts[1]))
                 }
             }
         }
-        return nil
+
+        finalizeCurrent()
+
+        return results.sorted { $0.name < $1.name }
     }
 
     func getPrimaryInterface() -> String {
-        guard let output = runProcess("/sbin/route", arguments: ["-n", "get", "default"]) else {
-            return "en0"
+        if let output = runProcess("/sbin/route", arguments: ["-n", "get", "default"]),
+           let iface = parseInterface(from: output) {
+            return iface
         }
 
-        for line in output.components(separatedBy: "\n") {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("interface:") {
-                let parts = trimmed.split(separator: ":")
-                if parts.count >= 2 {
-                    return parts[1].trimmingCharacters(in: .whitespaces)
-                }
-            }
+        if let output = runProcess("/sbin/route", arguments: ["-n", "get", "-inet6", "default"]),
+           let iface = parseInterface(from: output) {
+            return iface
         }
+
         return "en0"
     }
 
@@ -194,58 +289,44 @@ actor NetworkOperations {
             return InterfaceStats(bytesIn: 0, bytesOut: 0)
         }
 
+        var bytesIn: UInt64 = 0
+        var bytesOut: UInt64 = 0
+
         let lines = output.components(separatedBy: "\n")
-        guard lines.count >= 2 else { return InterfaceStats(bytesIn: 0, bytesOut: 0) }
+        for line in lines.dropFirst() {
+            let parts = line.split(separator: " ", omittingEmptySubsequences: true)
+            guard parts.count >= 10 else { continue }
+            guard String(parts[0]) == interface else { continue }
 
-        let dataLine = lines[1]
-        let parts = dataLine.split(separator: " ", omittingEmptySubsequences: true)
-        guard parts.count >= 10 else { return InterfaceStats(bytesIn: 0, bytesOut: 0) }
+            let inBytes = UInt64(parts[6]) ?? 0
+            let outBytes = UInt64(parts[9]) ?? 0
 
-        let bytesIn = UInt64(parts[6]) ?? 0
-        let bytesOut = UInt64(parts[9]) ?? 0
+            bytesIn = max(bytesIn, inBytes)
+            bytesOut = max(bytesOut, outBytes)
+        }
 
         return InterfaceStats(bytesIn: bytesIn, bytesOut: bytesOut)
     }
 
-    func getInterfaceUptime(_ interface: String) -> TimeInterval? {
-        _ = runProcess("/usr/sbin/networksetup", arguments: ["-getinfo", "Wi-Fi"])
-
-        guard let flagsOutput = runProcess("/bin/ls", arguments: ["-la", "/var/run/resolv.conf"]) else {
-            return nil
-        }
-
-        let parts = flagsOutput.split(separator: " ", omittingEmptySubsequences: true)
-        guard parts.count >= 9 else { return nil }
-
-        let dateFormatter = DateFormatter()
-        dateFormatter.dateFormat = "MMM d HH:mm"
-        dateFormatter.locale = Locale(identifier: "en_US_POSIX")
-
-        let month = String(parts[5])
-        let day = String(parts[6])
-        let time = String(parts[7])
-        let dateString = "\(month) \(day) \(time)"
-
-        var calendar = Calendar.current
-        calendar.timeZone = TimeZone.current
-
-        if let date = dateFormatter.date(from: dateString) {
-            var components = calendar.dateComponents([.month, .day, .hour, .minute], from: date)
-            components.year = calendar.component(.year, from: Date())
-
-            if let fullDate = calendar.date(from: components) {
-                var adjustedDate = fullDate
-                if fullDate > Date() {
-                    adjustedDate = calendar.date(byAdding: .year, value: -1, to: fullDate) ?? fullDate
+    private func parseInterface(from output: String) -> String? {
+        for line in output.components(separatedBy: "\n") {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("interface:") {
+                let parts = trimmed.split(separator: ":")
+                if parts.count >= 2 {
+                    return parts[1].trimmingCharacters(in: .whitespaces)
                 }
-                return Date().timeIntervalSince(adjustedDate)
             }
         }
-
         return nil
     }
 
-    private func runProcess(_ executable: String, arguments: [String], checkStatus: Bool = false) -> String? {
+    private func runProcess(
+        _ executable: String,
+        arguments: [String],
+        checkStatus: Bool = false,
+        timeout: TimeInterval? = nil
+    ) -> String? {
         let pipe = Pipe()
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
@@ -255,9 +336,22 @@ actor NetworkOperations {
 
         do {
             try process.run()
-            process.waitUntilExit()
         } catch {
             return nil
+        }
+
+        if let timeout {
+            let deadline = Date().addingTimeInterval(timeout)
+            while process.isRunning && Date() < deadline {
+                Thread.sleep(forTimeInterval: 0.05)
+            }
+            if process.isRunning {
+                process.terminate()
+                process.waitUntilExit()
+                return nil
+            }
+        } else {
+            process.waitUntilExit()
         }
 
         if checkStatus && process.terminationStatus != 0 {

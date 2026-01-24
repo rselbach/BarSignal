@@ -1,0 +1,427 @@
+import AppKit
+import SwiftUI
+
+struct NetworkMenuView: View {
+    @ObservedObject var monitor: NetworkMonitor
+    @ObservedObject var updaterController: UpdaterController
+    @State private var copiedIP = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            headerSection
+            Divider().padding(.vertical, 8)
+
+            if let wifi = monitor.wifiInfo {
+                wifiSection(wifi)
+            } else {
+                noWifiView
+            }
+
+            Divider().padding(.vertical, 8)
+
+            if let network = monitor.networkInfo {
+                networkSection(network)
+            }
+
+            Divider().padding(.vertical, 8)
+
+            if let router = monitor.routerStats {
+                routerSection(router)
+            }
+
+            Divider().padding(.vertical, 8)
+
+            if let internet = monitor.internetStats {
+                internetSection(internet)
+            }
+
+            Divider().padding(.vertical, 8)
+
+            if let dns = monitor.dnsStats {
+                dnsSection(dns)
+            }
+
+            Divider().padding(.vertical, 8)
+            footerSection
+        }
+        .padding()
+        .frame(width: 340)
+    }
+
+    private var headerSection: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("BarSignal")
+                .font(.headline)
+            Text("Network diagnostics at a glance")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var noWifiView: some View {
+        HStack {
+            Image(systemName: "wifi.slash")
+                .foregroundStyle(.secondary)
+            Text("Not connected to WiFi")
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder
+    private func wifiSection(_ wifi: NetworkMonitor.WiFiInfo) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(signalColor(rssi: wifi.rssi))
+                    .frame(width: 8, height: 8)
+                Text(wifi.ssid)
+                    .font(.system(.body, weight: .semibold))
+                Text(wifi.band)
+                    .font(.caption)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.secondary.opacity(0.2))
+                    .clipShape(Capsule())
+                Spacer()
+            }
+
+            MetricRow(
+                label: "Link Rate",
+                value: "\(Int(wifi.txRate))",
+                unit: "Mbps",
+                color: .green
+            ) {
+                Sparkline(wifi.txRateHistory, color: .green)
+            }
+
+            MetricRow(
+                label: "Signal",
+                value: "\(wifi.rssi)",
+                unit: "dBm",
+                color: signalColor(rssi: wifi.rssi)
+            ) {
+                Sparkline(wifi.rssiHistory.map { Double($0) }, color: signalColor(rssi: wifi.rssi))
+            }
+
+            Text(wifi.signalDescription)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            MetricRow(
+                label: "Noise",
+                value: "\(wifi.noise)",
+                unit: "dBm",
+                color: .green
+            ) {
+                Sparkline(wifi.noiseHistory.map { Double($0) }, color: .green)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func networkSection(_ network: NetworkMonitor.NetworkInfo) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Network")
+                    .font(.system(.body, weight: .semibold))
+                Text("· \(network.interfaceName)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if let uptime = network.uptimeFormatted {
+                    Spacer()
+                    Image(systemName: "clock")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Text(uptime)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            HStack {
+                Text("Local IP")
+                    .foregroundStyle(.secondary)
+                    .frame(width: 70, alignment: .leading)
+                Text(network.localIP)
+                    .font(.system(.body, design: .monospaced))
+                Spacer()
+            }
+
+            HStack {
+                Text("Public IP")
+                    .foregroundStyle(.secondary)
+                    .frame(width: 70, alignment: .leading)
+                if let publicIP = network.publicIP {
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(publicIP, forType: .string)
+                        copiedIP = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                            copiedIP = false
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(publicIP)
+                                .font(.system(.body, design: .monospaced))
+                            Image(systemName: copiedIP ? "checkmark" : "doc.on.doc")
+                                .font(.caption)
+                                .foregroundStyle(copiedIP ? .green : .secondary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .help("Click to copy")
+                } else {
+                    Text("—")
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+
+            HStack(spacing: 20) {
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.down")
+                        .font(.caption)
+                        .foregroundStyle(.green)
+                    Text(network.bytesInFormatted)
+                        .font(.system(.caption, design: .monospaced))
+                }
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.up")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                    Text(network.bytesOutFormatted)
+                        .font(.system(.caption, design: .monospaced))
+                }
+                Spacer()
+            }
+        }
+        .font(.callout)
+    }
+
+    @ViewBuilder
+    private func routerSection(_ router: NetworkMonitor.HostStats) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Router")
+                .font(.system(.body, weight: .semibold))
+
+            MetricRow(
+                label: "Ping",
+                value: router.latestPing.map { String(format: "%.0f", $0) } ?? "—",
+                unit: "ms",
+                color: pingColor(router.latestPing)
+            ) {
+                OptionalSparkline(router.pingHistory, color: pingColor(router.latestPing))
+            }
+
+            MetricRow(
+                label: "Jitter",
+                value: router.jitter.map { String(format: "%.1f", $0) } ?? "—",
+                unit: "ms",
+                color: jitterColor(router.jitter)
+            ) {
+                jitterSparkline(from: router.pingHistory)
+            }
+
+            MetricRow(
+                label: "Loss",
+                value: String(format: "%.0f", router.lossPercent),
+                unit: "%",
+                color: lossColor(router.lossPercent)
+            ) {
+                lossIndicator(router.pingHistory)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func internetSection(_ internet: NetworkMonitor.HostStats) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Internet")
+                    .font(.system(.body, weight: .semibold))
+                Text("· \(internet.ip)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            MetricRow(
+                label: "Ping",
+                value: internet.latestPing.map { String(format: "%.0f", $0) } ?? "—",
+                unit: "ms",
+                color: pingColor(internet.latestPing)
+            ) {
+                OptionalSparkline(internet.pingHistory, color: pingColor(internet.latestPing))
+            }
+
+            MetricRow(
+                label: "Jitter",
+                value: internet.jitter.map { String(format: "%.1f", $0) } ?? "—",
+                unit: "ms",
+                color: jitterColor(internet.jitter)
+            ) {
+                jitterSparkline(from: internet.pingHistory)
+            }
+
+            MetricRow(
+                label: "Loss",
+                value: String(format: "%.0f", internet.lossPercent),
+                unit: "%",
+                color: lossColor(internet.lossPercent)
+            ) {
+                lossIndicator(internet.pingHistory)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func dnsSection(_ dns: NetworkMonitor.DNSStats) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("DNS")
+                    .font(.system(.body, weight: .semibold))
+                Text("· \(dns.ip)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            MetricRow(
+                label: "Lookup",
+                value: dns.latestLookup.map { String(format: "%.0f", $0) } ?? "—",
+                unit: "ms",
+                color: dnsColor(dns.latestLookup)
+            ) {
+                OptionalSparkline(dns.lookupHistory, color: dnsColor(dns.latestLookup))
+            }
+        }
+    }
+
+    private var footerSection: some View {
+        HStack {
+            Button("Refresh") {
+                Task { await monitor.refresh() }
+            }
+            .buttonStyle(.borderless)
+
+            Spacer()
+
+            Button("Check for Updates…") {
+                updaterController.checkForUpdates()
+            }
+            .buttonStyle(.borderless)
+            .disabled(!updaterController.canCheckForUpdates)
+
+            Spacer()
+
+            Button("Quit") {
+                NSApplication.shared.terminate(nil)
+            }
+            .buttonStyle(.borderless)
+        }
+    }
+
+    @ViewBuilder
+    private func jitterSparkline(from pingHistory: [Double?]) -> some View {
+        let valid = pingHistory.compactMap { $0 }
+        let jitters = computeJitters(valid)
+        if jitters.count >= 1 {
+            Sparkline(jitters, color: jitterColor(jitters.last))
+        } else {
+            Rectangle()
+                .fill(Color.secondary.opacity(0.2))
+                .frame(height: 20)
+        }
+    }
+
+    private func computeJitters(_ valid: [Double]) -> [Double] {
+        guard valid.count >= 2 else { return [] }
+        return zip(valid.dropFirst(), valid).map { abs($0 - $1) }
+    }
+
+    @ViewBuilder
+    private func lossIndicator(_ pingHistory: [Double?]) -> some View {
+        HStack(spacing: 2) {
+            ForEach(Array(pingHistory.suffix(20).enumerated()), id: \.offset) { _, ping in
+                Rectangle()
+                    .fill(ping != nil ? Color.green : Color.red)
+                    .frame(width: 4, height: 16)
+            }
+            Spacer()
+        }
+        .frame(height: 20)
+    }
+
+    private func signalColor(rssi: Int) -> Color {
+        switch rssi {
+        case -50...0: .green
+        case -60..<(-50): .green
+        case -70..<(-60): .yellow
+        default: .red
+        }
+    }
+
+    private func pingColor(_ ping: Double?) -> Color {
+        guard let ping else { return .red }
+        switch ping {
+        case 0..<20: return .green
+        case 20..<50: return .yellow
+        default: return .orange
+        }
+    }
+
+    private func jitterColor(_ jitter: Double?) -> Color {
+        guard let jitter else { return .secondary }
+        switch jitter {
+        case 0..<10: return .green
+        case 10..<30: return .yellow
+        default: return .red
+        }
+    }
+
+    private func lossColor(_ loss: Double) -> Color {
+        switch loss {
+        case 0: return .green
+        case 0..<5: return .yellow
+        default: return .red
+        }
+    }
+
+    private func dnsColor(_ lookup: Double?) -> Color {
+        guard let lookup else { return .red }
+        switch lookup {
+        case 0..<50: return .green
+        case 50..<100: return .yellow
+        default: return .orange
+        }
+    }
+}
+
+struct MetricRow<Chart: View>: View {
+    let label: String
+    let value: String
+    let unit: String
+    let color: Color
+    @ViewBuilder let chart: () -> Chart
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(label)
+                .foregroundStyle(.secondary)
+                .frame(width: 60, alignment: .leading)
+
+            HStack(spacing: 2) {
+                Text(value)
+                    .foregroundStyle(color)
+                    .font(.system(.body, design: .monospaced, weight: .medium))
+                Text(unit)
+                    .foregroundStyle(.secondary)
+                    .font(.caption)
+            }
+            .frame(width: 70, alignment: .trailing)
+
+            chart()
+                .frame(maxWidth: .infinity)
+        }
+        .font(.callout)
+    }
+}

@@ -12,5 +12,10 @@ struct BarSignalApp: App {
             Image(systemName: "chart.bar.fill")
         }
         .menuBarExtraStyle(.window)
+
+        Window("Settings", id: "settings") {
+            SettingsView(updaterController: updaterController)
+        }
+        .windowResizability(.contentSize)
     }
 }

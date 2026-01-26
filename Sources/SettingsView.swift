@@ -1,3 +1,4 @@
+import AppKit
 import ServiceManagement
 import Sparkle
 import SwiftUI
@@ -31,6 +32,9 @@ struct SettingsView: View {
         .frame(width: 300)
         .onAppear {
             launchAtLogin = SMAppService.mainApp.status == .enabled
+        }
+        .onDisappear {
+            NSApp.setActivationPolicy(.accessory)
         }
     }
 

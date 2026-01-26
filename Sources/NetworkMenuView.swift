@@ -4,8 +4,9 @@ import SwiftUI
 struct NetworkMenuView: View {
     @ObservedObject var monitor: NetworkMonitor
     @ObservedObject var updaterController: UpdaterController
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismiss) private var dismiss
     @State private var copiedIP = false
-    @State private var showSettings = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -321,12 +322,15 @@ struct NetworkMenuView: View {
             Spacer()
 
             Button("Settings…") {
-                showSettings = true
+                dismiss()
+                NSApp.setActivationPolicy(.regular)
+                openWindow(id: "settings")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                    NSApp.activate(ignoringOtherApps: true)
+                    NSApp.windows.first { $0.title == "Settings" }?.makeKeyAndOrderFront(nil)
+                }
             }
             .buttonStyle(.borderless)
-            .sheet(isPresented: $showSettings) {
-                SettingsView(updaterController: updaterController)
-            }
 
             Spacer()
 

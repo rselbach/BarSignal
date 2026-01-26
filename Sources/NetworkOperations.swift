@@ -1,15 +1,6 @@
 import Foundation
 
 actor NetworkOperations {
-    struct WiFiSnapshot: Sendable {
-        let ssid: String
-        let band: String
-        let channel: Int
-        let rssi: Int
-        let noise: Int
-        let txRate: Double
-    }
-
     struct InterfaceStats: Sendable {
         let bytesIn: UInt64
         let bytesOut: UInt64
@@ -18,83 +9,6 @@ actor NetworkOperations {
     struct DefaultGateways: Sendable {
         let ipv4: String?
         let ipv6: String?
-    }
-
-    func getWiFiSnapshotFromSystemProfiler() -> WiFiSnapshot? {
-        let output = runProcess(
-            "/usr/sbin/system_profiler",
-            arguments: ["SPAirPortDataType", "-detailLevel", "basic"]
-        )
-        guard let output else { return nil }
-
-        var ssid: String?
-        var channel = 0
-        var band = "Unknown"
-        var rssi = 0
-        var noise = 0
-        var txRate: Double = 0
-
-        var inCurrentNetwork = false
-        for line in output.components(separatedBy: "\n") {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-
-            if trimmed.hasPrefix("Current Network Information:") {
-                inCurrentNetwork = true
-                continue
-            }
-
-            if inCurrentNetwork {
-                if trimmed.hasSuffix(":") && !trimmed.contains(" ") {
-                    ssid = String(trimmed.dropLast())
-                    continue
-                }
-
-                if let colonRange = trimmed.range(of: ": ") {
-                    let key = String(trimmed[..<colonRange.lowerBound])
-                    let value = String(trimmed[colonRange.upperBound...])
-
-                    switch key {
-                    case "Channel":
-                        let parts = value.components(separatedBy: " ")
-                        if let ch = Int(parts[0]) {
-                            channel = ch
-                        }
-                        if value.contains("6GHz") {
-                            band = "6 GHz"
-                        } else if value.contains("5GHz") {
-                            band = "5 GHz"
-                        } else if value.contains("2GHz") {
-                            band = "2.4 GHz"
-                        }
-                    case "Signal / Noise":
-                        let parts = value.components(separatedBy: " / ")
-                        if parts.count == 2 {
-                            rssi = Int(parts[0].replacingOccurrences(of: " dBm", with: "")) ?? 0
-                            noise = Int(parts[1].replacingOccurrences(of: " dBm", with: "")) ?? 0
-                        }
-                    case "Transmit Rate":
-                        txRate = Double(value) ?? 0
-                    default:
-                        break
-                    }
-                }
-
-                if trimmed.hasPrefix("Other Local Wi-Fi Networks:") {
-                    break
-                }
-            }
-        }
-
-        guard let ssid else { return nil }
-
-        return WiFiSnapshot(
-            ssid: ssid,
-            band: band,
-            channel: channel,
-            rssi: rssi,
-            noise: noise,
-            txRate: txRate
-        )
     }
 
     func getDefaultGateways() -> DefaultGateways {

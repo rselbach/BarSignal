@@ -203,16 +203,6 @@ class NetworkMonitor: ObservableObject {
             )
         }
 
-        if let snapshot = await ops.getWiFiSnapshotFromSystemProfiler() {
-            return WiFiSnapshot(
-                ssid: snapshot.ssid,
-                band: snapshot.band,
-                channel: snapshot.channel,
-                rssi: snapshot.rssi,
-                noise: snapshot.noise,
-                txRate: snapshot.txRate
-            )
-        }
         return nil
     }
 

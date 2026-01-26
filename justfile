@@ -66,6 +66,20 @@ package: release
 run: build
     swift run
 
+# sign the app (ad-hoc)
+sign: package
+    codesign --force --sign - "{{app_bundle}}/Contents/Frameworks/Sparkle.framework" --deep
+    codesign --force --sign - "{{app_bundle}}/Contents/MacOS/{{app_name}}"
+    codesign --force --sign - "{{app_bundle}}"
+    @echo "Signed {{app_bundle}} (ad-hoc)"
+
+# sign with Developer ID
+sign-release identity: package
+    codesign --force --sign "{{identity}}" "{{app_bundle}}/Contents/Frameworks/Sparkle.framework" --deep
+    codesign --force --sign "{{identity}}" "{{app_bundle}}/Contents/MacOS/{{app_name}}"
+    codesign --force --sign "{{identity}}" "{{app_bundle}}"
+    @echo "Signed {{app_bundle}} with Developer ID"
+
 # run release build
-run-release: package
+run-release: sign
     open "{{app_bundle}}"

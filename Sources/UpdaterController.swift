@@ -10,6 +10,14 @@ final class UpdaterController: ObservableObject {
 
     @Published var canCheckForUpdates = false
 
+    var automaticallyChecksForUpdates: Bool {
+        get { updaterController?.updater.automaticallyChecksForUpdates ?? false }
+        set {
+            updaterController?.updater.automaticallyChecksForUpdates = newValue
+            objectWillChange.send()
+        }
+    }
+
     private var isValidBundle: Bool {
         Bundle.main.bundleIdentifier != nil && Bundle.main.infoDictionary?["CFBundleVersion"] != nil
     }

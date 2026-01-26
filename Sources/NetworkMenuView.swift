@@ -5,6 +5,7 @@ struct NetworkMenuView: View {
     @ObservedObject var monitor: NetworkMonitor
     @ObservedObject var updaterController: UpdaterController
     @State private var copiedIP = false
+    @State private var showSettings = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -316,6 +317,16 @@ struct NetworkMenuView: View {
             }
             .buttonStyle(.borderless)
             .disabled(!updaterController.canCheckForUpdates)
+
+            Spacer()
+
+            Button("Settings…") {
+                showSettings = true
+            }
+            .buttonStyle(.borderless)
+            .sheet(isPresented: $showSettings) {
+                SettingsView(updaterController: updaterController)
+            }
 
             Spacer()
 

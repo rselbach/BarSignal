@@ -1,6 +1,22 @@
 import AppKit
 import SwiftUI
 
+// Adaptive colors with better contrast in light mode
+extension Color {
+    static let metricGreen = Color(light: .init(red: 0.13, green: 0.55, blue: 0.13, alpha: 1),
+                                   dark: .init(red: 0.3, green: 0.85, blue: 0.4, alpha: 1))
+    static let metricYellow = Color(light: .init(red: 0.7, green: 0.5, blue: 0.0, alpha: 1),
+                                    dark: .init(red: 1.0, green: 0.8, blue: 0.0, alpha: 1))
+    static let metricOrange = Color(light: .init(red: 0.8, green: 0.4, blue: 0.0, alpha: 1),
+                                    dark: .orange)
+
+    init(light: NSColor, dark: NSColor) {
+        self.init(nsColor: NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+        })
+    }
+}
+
 struct NetworkMenuView: View {
     @ObservedObject var monitor: NetworkMonitor
     @ObservedObject var updaterController: UpdaterController
@@ -91,9 +107,9 @@ struct NetworkMenuView: View {
                 label: "Link Rate",
                 value: "\(Int(wifi.txRate))",
                 unit: "Mbps",
-                color: .green
+                color: .metricGreen
             ) {
-                Sparkline(wifi.txRateHistory, color: .green)
+                Sparkline(wifi.txRateHistory, color: .metricGreen)
             }
 
             MetricRow(
@@ -114,9 +130,9 @@ struct NetworkMenuView: View {
                 label: "Noise",
                 value: "\(wifi.noise)",
                 unit: "dBm",
-                color: .green
+                color: .metricGreen
             ) {
-                Sparkline(wifi.noiseHistory.map { Double($0) }, color: .green)
+                Sparkline(wifi.noiseHistory.map { Double($0) }, color: .metricGreen)
             }
         }
     }
@@ -174,7 +190,7 @@ struct NetworkMenuView: View {
                                 .font(.system(.body, design: .monospaced))
                             Image(systemName: copiedIP ? "checkmark" : "doc.on.doc")
                                 .font(.caption)
-                                .foregroundStyle(copiedIP ? .green : .secondary)
+                                .foregroundStyle(copiedIP ? Color.metricGreen : Color.secondary)
                         }
                     }
                     .buttonStyle(.plain)
@@ -190,14 +206,14 @@ struct NetworkMenuView: View {
                 HStack(spacing: 4) {
                     Image(systemName: "arrow.down")
                         .font(.caption)
-                        .foregroundStyle(.green)
+                        .foregroundStyle(Color.metricGreen)
                     Text(network.bytesInFormatted)
                         .font(.system(.caption, design: .monospaced))
                 }
                 HStack(spacing: 4) {
                     Image(systemName: "arrow.up")
                         .font(.caption)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(Color.metricOrange)
                     Text(network.bytesOutFormatted)
                         .font(.system(.caption, design: .monospaced))
                 }
@@ -364,7 +380,7 @@ struct NetworkMenuView: View {
         HStack(spacing: 2) {
             ForEach(Array(pingHistory.suffix(20).enumerated()), id: \.offset) { _, ping in
                 Rectangle()
-                    .fill(ping != nil ? Color.green : Color.red)
+                    .fill(ping != nil ? Color.metricGreen : Color.red)
                     .frame(width: 4, height: 16)
             }
             Spacer()
@@ -374,9 +390,9 @@ struct NetworkMenuView: View {
 
     private func signalColor(rssi: Int) -> Color {
         switch rssi {
-        case -50...0: .green
-        case -60..<(-50): .green
-        case -70..<(-60): .yellow
+        case -50...0: .metricGreen
+        case -60..<(-50): .metricGreen
+        case -70..<(-60): .metricYellow
         default: .red
         }
     }
@@ -384,25 +400,25 @@ struct NetworkMenuView: View {
     private func pingColor(_ ping: Double?) -> Color {
         guard let ping else { return .red }
         switch ping {
-        case 0..<20: return .green
-        case 20..<50: return .yellow
-        default: return .orange
+        case 0..<20: return .metricGreen
+        case 20..<50: return .metricYellow
+        default: return .metricOrange
         }
     }
 
     private func jitterColor(_ jitter: Double?) -> Color {
         guard let jitter else { return .secondary }
         switch jitter {
-        case 0..<10: return .green
-        case 10..<30: return .yellow
+        case 0..<10: return .metricGreen
+        case 10..<30: return .metricYellow
         default: return .red
         }
     }
 
     private func lossColor(_ loss: Double) -> Color {
         switch loss {
-        case 0: return .green
-        case 0..<5: return .yellow
+        case 0: return .metricGreen
+        case 0..<5: return .metricYellow
         default: return .red
         }
     }
@@ -410,9 +426,9 @@ struct NetworkMenuView: View {
     private func dnsColor(_ lookup: Double?) -> Color {
         guard let lookup else { return .red }
         switch lookup {
-        case 0..<50: return .green
-        case 50..<100: return .yellow
-        default: return .orange
+        case 0..<50: return .metricGreen
+        case 50..<100: return .metricYellow
+        default: return .metricOrange
         }
     }
 

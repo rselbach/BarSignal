@@ -11,13 +11,17 @@ on:
         required: false
 
 permissions:
-  contents: write
-  pages: write
-  id-token: write
+  contents: read
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
   build:
     runs-on: macos-14
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout
@@ -29,6 +33,7 @@ jobs:
       - name: Set version
         id: version
         run: |
+          set -euo pipefail
           if [[ "${{ github.event_name }}" == "push" ]]; then
             VERSION="${GITHUB_REF#refs/tags/v}"
           elif [[ -n "${{ github.event.inputs.version }}" ]]; then
@@ -40,6 +45,7 @@ jobs:
 
       - name: Update version in Info.plist
         run: |
+          set -euo pipefail
           /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${{ steps.version.outputs.version }}" Sources/Info.plist
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${{ github.run_number }}" Sources/Info.plist
 
@@ -51,6 +57,7 @@ jobs:
           CERTIFICATE_P12: ${{ secrets.DEVELOPER_ID_CERTIFICATE_P12 }}
           CERTIFICATE_PASSWORD: ${{ secrets.DEVELOPER_ID_CERTIFICATE_PASSWORD }}
         run: |
+          set -euo pipefail
           KEYCHAIN_PATH="${RUNNER_TEMP}/signing.keychain-db"
           KEYCHAIN_PASSWORD="$(openssl rand -base64 32)"
 
@@ -73,6 +80,7 @@ jobs:
 
       - name: Create app bundle
         run: |
+          set -euo pipefail
           APP_BUNDLE=".build/release-bundle/BarSignal.app"
           CONTENTS="${APP_BUNDLE}/Contents"
           mkdir -p "${CONTENTS}/MacOS" "${CONTENTS}/Resources" "${CONTENTS}/Frameworks"
@@ -96,6 +104,7 @@ jobs:
 
       - name: Sign app bundle
         run: |
+          set -euo pipefail
           codesign --force --options runtime --deep \
             --sign "Developer ID Application" \
             .build/release-bundle/BarSignal.app/Contents/Frameworks/Sparkle.framework
@@ -112,6 +121,7 @@ jobs:
 
       - name: Create DMG
         run: |
+          set -euo pipefail
           mkdir -p .build/dmg/staging
           cp -R .build/release-bundle/BarSignal.app .build/dmg/staging/
           ln -s /Applications .build/dmg/staging/Applications
@@ -137,6 +147,7 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
+          set -euo pipefail
           xcrun notarytool submit .build/dmg/BarSignal.dmg \
             --apple-id "${APPLE_ID}" \
             --team-id "${APPLE_TEAM_ID}" \
@@ -147,27 +158,39 @@ jobs:
 
       - name: Rename DMG with version
         run: |
+          set -euo pipefail
           mv .build/dmg/BarSignal.dmg ".build/dmg/BarSignal-${{ steps.version.outputs.version }}.dmg"
 
-      - name: Download Sparkle tools
+      - name: Locate Sparkle tools from SwiftPM artifacts
+        id: sparkle_tools
         run: |
-          curl -L -o /tmp/Sparkle.tar.xz "https://github.com/sparkle-project/Sparkle/releases/download/2.8.1/Sparkle-2.8.1.tar.xz"
-          mkdir -p /tmp/sparkle
-          tar -xf /tmp/Sparkle.tar.xz -C /tmp/sparkle
+          set -euo pipefail
+          sign_update_bin="$(find .build/artifacts -type f -path '*/Sparkle/bin/sign_update' | head -1)"
+          if [[ -z "${sign_update_bin}" ]]; then
+            echo "Error: Could not locate Sparkle sign_update binary in .build/artifacts" >&2
+            exit 1
+          fi
+          chmod +x "${sign_update_bin}"
+          echo "sign_update_bin=${sign_update_bin}" >> "$GITHUB_OUTPUT"
 
       - name: Sign update for Sparkle
         env:
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_EDDSA_PRIVATE_KEY }}
         run: |
-          SIGNATURE=$(/tmp/sparkle/bin/sign_update ".build/dmg/BarSignal-${{ steps.version.outputs.version }}.dmg" --ed-key-file <(echo "$SPARKLE_PRIVATE_KEY"))
+          set -euo pipefail
+          key_file="$(mktemp)"
+          trap 'rm -f "${key_file}"' EXIT
+          printf '%s' "${SPARKLE_PRIVATE_KEY}" > "${key_file}"
+          chmod 600 "${key_file}"
+          SIGNATURE=$("${{ steps.sparkle_tools.outputs.sign_update_bin }}" ".build/dmg/BarSignal-${{ steps.version.outputs.version }}.dmg" --ed-key-file "${key_file}")
 
           if [[ -z "$SIGNATURE" ]]; then
-            echo "Error: Failed to generate Sparkle signature"
+            echo "Error: Failed to generate Sparkle signature" >&2
             exit 1
           fi
 
           if [[ ! "$SIGNATURE" =~ sparkle:edSignature= ]]; then
-            echo "Error: Sparkle signature has invalid format: $SIGNATURE"
+            echo "Error: Sparkle signature has invalid format: $SIGNATURE" >&2
             exit 1
           fi
 
@@ -175,6 +198,7 @@ jobs:
 
       - name: Generate appcast.xml
         run: |
+          set -euo pipefail
           VERSION="${{ steps.version.outputs.version }}"
           DATE=$(date -R)
 
@@ -218,12 +242,17 @@ jobs:
       - name: Cleanup keychain
         if: always()
         run: |
+          set -euo pipefail
           security delete-keychain "${RUNNER_TEMP}/signing.keychain-db" || true
 
   deploy-appcast:
     needs: build
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+      contents: read
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -236,6 +265,8 @@ jobs:
     needs: build
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Set version
         id: version
@@ -246,8 +277,9 @@ jobs:
 
       - name: Download DMG and compute SHA256
         run: |
+          set -euo pipefail
           VERSION="${{ steps.version.outputs.version }}"
-          curl -L -o BarSignal.dmg \
+          curl --fail --show-error --silent --location -o BarSignal.dmg \
             "https://github.com/rselbach/barsignal/releases/download/v${VERSION}/BarSignal-${VERSION}.dmg"
           SHA256=$(sha256sum BarSignal.dmg | cut -d' ' -f1)
           echo "sha256=${SHA256}" >> "$GITHUB_OUTPUT"
@@ -262,6 +294,7 @@ jobs:
 
       - name: Update cask
         run: |
+          set -euo pipefail
           VERSION="${{ steps.version.outputs.version }}"
           SHA256="${{ steps.sha.outputs.sha256 }}"
           mkdir -p homebrew-tap/Casks
@@ -281,7 +314,7 @@ jobs:
             app "BarSignal.app"
 
             zap trash: [
-              "~/Library/Preferences/com.selbach.BarSignal.plist",
+              "~/Library/Preferences/com.rselbach.barsignal.plist",
             ]
           end
           EOF
@@ -292,6 +325,7 @@ jobs:
       - name: Commit and push
         working-directory: homebrew-tap
         run: |
+          set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add Casks/barsignal.rb

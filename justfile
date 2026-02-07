@@ -41,9 +41,11 @@ package: release
 
     # copy Sparkle.framework
     framework_path=$(find .build -name "Sparkle.framework" -type d | head -1)
-    if [[ -n "$framework_path" ]]; then
-        cp -R "$framework_path" "{{app_bundle}}/Contents/Frameworks/"
+    if [[ -z "$framework_path" ]]; then
+        echo "Error: Sparkle.framework not found. Run 'swift build' first." >&2
+        exit 1
     fi
+    cp -R "$framework_path" "{{app_bundle}}/Contents/Frameworks/"
 
     # fix rpath for Sparkle
     install_name_tool -add_rpath @executable_path/../Frameworks "{{app_bundle}}/Contents/MacOS/{{app_name}}" 2>/dev/null || true
@@ -53,17 +55,16 @@ package: release
     if [[ -f "$icon_src" ]]; then
         mkdir -p "{{app_bundle}}/Contents/Resources/AppIcon.iconset"
         for f in Sources/Assets.xcassets/AppIcon.appiconset/icon_*.png; do
-            name=$(basename "$f" | sed 's/icon_/icon_/')
-            cp "$f" "{{app_bundle}}/Contents/Resources/AppIcon.iconset/$name"
+            cp "$f" "{{app_bundle}}/Contents/Resources/AppIcon.iconset/$(basename "$f")"
         done
-        iconutil -c icns "{{app_bundle}}/Contents/Resources/AppIcon.iconset" -o "{{app_bundle}}/Contents/Resources/AppIcon.icns" 2>/dev/null || true
+        iconutil -c icns "{{app_bundle}}/Contents/Resources/AppIcon.iconset" -o "{{app_bundle}}/Contents/Resources/AppIcon.icns"
         rm -rf "{{app_bundle}}/Contents/Resources/AppIcon.iconset"
     fi
 
     echo "Created {{app_bundle}}"
 
 # build and run
-run: build
+run:
     swift run
 
 # sign the app (ad-hoc)

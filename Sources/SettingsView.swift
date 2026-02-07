@@ -2,11 +2,15 @@ import AppKit
 import ServiceManagement
 import Sparkle
 import SwiftUI
+import os
 
 struct SettingsView: View {
     @ObservedObject var updaterController: UpdaterController
     @AppStorage("launchAtLogin") private var launchAtLogin = false
     @Environment(\.dismiss) private var dismiss
+    @State private var showLaunchError = false
+    @State private var launchErrorMessage = ""
+    private let logger = Logger(subsystem: "com.rselbach.barsignal", category: "SettingsView")
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -36,6 +40,11 @@ struct SettingsView: View {
         .onDisappear {
             NSApp.setActivationPolicy(.accessory)
         }
+        .alert("Launch at Login Error", isPresented: $showLaunchError) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(launchErrorMessage)
+        }
     }
 
     private var automaticallyChecksForUpdates: Binding<Bool> {
@@ -53,7 +62,11 @@ struct SettingsView: View {
                 try SMAppService.mainApp.unregister()
             }
         } catch {
-            print("Failed to \(enabled ? "enable" : "disable") launch at login: \(error)")
+            let action = enabled ? "enable" : "disable"
+            logger.error("Failed to \(action) launch at login: \(error.localizedDescription, privacy: .public)")
+            launchAtLogin = (SMAppService.mainApp.status == .enabled)
+            launchErrorMessage = "Could not \(action) launch at login. \(error.localizedDescription)"
+            showLaunchError = true
         }
     }
 }

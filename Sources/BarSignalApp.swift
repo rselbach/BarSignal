@@ -3,22 +3,32 @@ import SwiftUI
 
 class LocationManager: NSObject, CLLocationManagerDelegate, ObservableObject {
     private let manager = CLLocationManager()
-    
+
     override init() {
         super.init()
         manager.delegate = self
         requestPermission()
     }
-    
+
     private func requestPermission() {
         if manager.authorizationStatus == .notDetermined {
-            manager.requestAlwaysAuthorization()
+            manager.requestWhenInUseAuthorization()
             manager.startUpdatingLocation()
         }
     }
-    
+
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-        if manager.authorizationStatus == .authorized || manager.authorizationStatus == .authorizedAlways {
+        switch manager.authorizationStatus {
+        case .authorizedWhenInUse, .authorizedAlways:
+            manager.stopUpdatingLocation()
+        default:
+            break
+        }
+    }
+
+    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        // Keep location updates disabled when CoreLocation can't provide data.
+        if manager.authorizationStatus != .notDetermined {
             manager.stopUpdatingLocation()
         }
     }

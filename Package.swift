@@ -23,5 +23,10 @@ let package = Package(
                 .process("Assets.xcassets")
             ]
         ),
+        .testTarget(
+            name: "BarSignalTests",
+            dependencies: ["BarSignal"],
+            path: "Tests/BarSignalTests"
+        ),
     ]
 )

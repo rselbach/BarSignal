@@ -1,5 +1,6 @@
 import CoreWLAN
 import Foundation
+import os
 
 @MainActor
 class NetworkMonitor: ObservableObject {
@@ -15,6 +16,7 @@ class NetworkMonitor: ObservableObject {
     private let publicIPCacheDuration: TimeInterval = 300
 
     private let ops = NetworkOperations()
+    private let logger = Logger(subsystem: "com.rselbach.barsignal", category: "NetworkMonitor")
 
     struct WiFiInfo {
         let ssid: String
@@ -115,7 +117,14 @@ class NetworkMonitor: ObservableObject {
         refreshTask = Task {
             while !Task.isCancelled {
                 await refresh()
-                try? await Task.sleep(for: .seconds(2))
+                do {
+                    try await Task.sleep(for: .seconds(2))
+                } catch {
+                    if !Task.isCancelled {
+                        logger.error("Refresh loop sleep failed: \(error.localizedDescription, privacy: .public)")
+                    }
+                    break
+                }
             }
         }
     }

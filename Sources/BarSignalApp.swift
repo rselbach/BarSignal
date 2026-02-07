@@ -1,26 +1,30 @@
 import CoreLocation
 import SwiftUI
+import os
 
 class LocationManager: NSObject, CLLocationManagerDelegate, ObservableObject {
     private let manager = CLLocationManager()
-    
+    private let logger = Logger(subsystem: "com.rselbach.barsignal", category: "LocationManager")
+
+    var isLocationAuthorized: Bool {
+        switch manager.authorizationStatus {
+        case .authorized, .authorizedAlways:
+            return true
+        default:
+            return false
+        }
+    }
+
     override init() {
         super.init()
         manager.delegate = self
-        requestPermission()
-    }
-    
-    private func requestPermission() {
         if manager.authorizationStatus == .notDetermined {
-            manager.requestAlwaysAuthorization()
-            manager.startUpdatingLocation()
+            manager.requestWhenInUseAuthorization()
         }
     }
-    
+
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-        if manager.authorizationStatus == .authorized || manager.authorizationStatus == .authorizedAlways {
-            manager.stopUpdatingLocation()
-        }
+        logger.info("Location authorization changed: \(String(describing: manager.authorizationStatus.rawValue))")
     }
 }
 

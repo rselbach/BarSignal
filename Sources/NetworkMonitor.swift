@@ -1,5 +1,6 @@
 import CoreWLAN
 import Foundation
+import os
 
 @MainActor
 class NetworkMonitor: ObservableObject {
@@ -11,6 +12,7 @@ class NetworkMonitor: ObservableObject {
 
     private var refreshTask: Task<Void, Never>?
     private let historySize = 30
+    private let logger = Logger(subsystem: "com.rselbach.barsignal", category: "NetworkMonitor")
     private var publicIPCache: (ip: String, fetchedAt: Date)?
     private let publicIPCacheDuration: TimeInterval = 300
 
@@ -55,7 +57,7 @@ class NetworkMonitor: ObservableObject {
         let ip: String
         var pingHistory: [Double?]
 
-        var latestPing: Double? { pingHistory.last ?? nil }
+        var latestPing: Double? { pingHistory.last.flatMap { $0 } }
 
         var jitter: Double? {
             let valid = pingHistory.compactMap { $0 }
@@ -78,7 +80,7 @@ class NetworkMonitor: ObservableObject {
         let ip: String
         var lookupHistory: [Double?]
 
-        var latestLookup: Double? { lookupHistory.last ?? nil }
+        var latestLookup: Double? { lookupHistory.last.flatMap { $0 } }
     }
 
     struct NetworkInfo {
@@ -110,12 +112,20 @@ class NetworkMonitor: ObservableObject {
         startMonitoring()
     }
 
+    deinit {
+        refreshTask?.cancel()
+    }
+
     func startMonitoring() {
         refreshTask?.cancel()
         refreshTask = Task {
             while !Task.isCancelled {
                 await refresh()
-                try? await Task.sleep(for: .seconds(2))
+                do {
+                    try await Task.sleep(for: .seconds(2))
+                } catch {
+                    break
+                }
             }
         }
     }
@@ -133,6 +143,13 @@ class NetworkMonitor: ObservableObject {
         _ = await (router, internet, dns, network)
     }
 
+    private func appendToHistory<T>(_ history: inout [T], value: T) {
+        history.append(value)
+        if history.count > historySize {
+            history.removeFirst()
+        }
+    }
+
     private func updateWiFiInfo() async {
         guard let newInfo = await getWiFiSnapshot() else {
             wifiInfo = nil
@@ -140,20 +157,9 @@ class NetworkMonitor: ObservableObject {
         }
 
         if var existing = wifiInfo, existing.ssid == newInfo.ssid {
-            existing.rssiHistory.append(newInfo.rssi)
-            existing.noiseHistory.append(newInfo.noise)
-            existing.txRateHistory.append(newInfo.txRate)
-
-            if existing.rssiHistory.count > historySize {
-                existing.rssiHistory.removeFirst()
-            }
-            if existing.noiseHistory.count > historySize {
-                existing.noiseHistory.removeFirst()
-            }
-            if existing.txRateHistory.count > historySize {
-                existing.txRateHistory.removeFirst()
-            }
-
+            appendToHistory(&existing.rssiHistory, value: newInfo.rssi)
+            appendToHistory(&existing.noiseHistory, value: newInfo.noise)
+            appendToHistory(&existing.txRateHistory, value: newInfo.txRate)
             wifiInfo = existing
         } else {
             wifiInfo = WiFiInfo(
@@ -215,10 +221,7 @@ class NetworkMonitor: ObservableObject {
         let ping = await ops.pingHost(gateway)
 
         if var existing = routerStats, existing.ip == gateway {
-            existing.pingHistory.append(ping)
-            if existing.pingHistory.count > historySize {
-                existing.pingHistory.removeFirst()
-            }
+            appendToHistory(&existing.pingHistory, value: ping)
             routerStats = existing
         } else {
             routerStats = HostStats(ip: gateway, pingHistory: [ping])
@@ -235,10 +238,7 @@ class NetworkMonitor: ObservableObject {
         let ping = await ops.pingHost(host)
 
         if var existing = internetStats, existing.ip == host {
-            existing.pingHistory.append(ping)
-            if existing.pingHistory.count > historySize {
-                existing.pingHistory.removeFirst()
-            }
+            appendToHistory(&existing.pingHistory, value: ping)
             internetStats = existing
         } else {
             internetStats = HostStats(ip: host, pingHistory: [ping])
@@ -254,10 +254,7 @@ class NetworkMonitor: ObservableObject {
         let lookup = await ops.measureDNSLookup()
 
         if var existing = dnsStats, existing.ip == dns {
-            existing.lookupHistory.append(lookup)
-            if existing.lookupHistory.count > historySize {
-                existing.lookupHistory.removeFirst()
-            }
+            appendToHistory(&existing.lookupHistory, value: lookup)
             dnsStats = existing
         } else {
             dnsStats = DNSStats(ip: dns, lookupHistory: [lookup])

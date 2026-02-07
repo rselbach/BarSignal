@@ -44,13 +44,13 @@ struct NetworkMenuView: View {
             Divider().padding(.vertical, 8)
 
             if let router = monitor.routerStats {
-                routerSection(router)
+                hostSection(title: "Router", stats: router)
             }
 
             Divider().padding(.vertical, 8)
 
             if let internet = monitor.internetStats {
-                internetSection(internet)
+                hostSection(title: "Internet", subtitle: internet.ip, stats: internet)
             }
 
             Divider().padding(.vertical, 8)
@@ -224,76 +224,43 @@ struct NetworkMenuView: View {
     }
 
     @ViewBuilder
-    private func routerSection(_ router: NetworkMonitor.HostStats) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Router")
-                .font(.system(.body, weight: .semibold))
-
-            MetricRow(
-                label: "Ping",
-                value: router.latestPing.map { String(format: "%.0f", $0) } ?? "—",
-                unit: "ms",
-                color: pingColor(router.latestPing)
-            ) {
-                OptionalSparkline(router.pingHistory, color: pingColor(router.latestPing))
-            }
-
-            MetricRow(
-                label: "Jitter",
-                value: router.jitter.map { String(format: "%.1f", $0) } ?? "—",
-                unit: "ms",
-                color: jitterColor(router.jitter)
-            ) {
-                jitterSparkline(from: router.pingHistory)
-            }
-
-            MetricRow(
-                label: "Loss",
-                value: String(format: "%.0f", router.lossPercent),
-                unit: "%",
-                color: lossColor(router.lossPercent)
-            ) {
-                lossIndicator(router.pingHistory)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func internetSection(_ internet: NetworkMonitor.HostStats) -> some View {
+    private func hostSection(title: String, subtitle: String? = nil, stats: NetworkMonitor.HostStats) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Internet")
+                Text(title)
                     .font(.system(.body, weight: .semibold))
-                Text("· \(internet.ip)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                if let subtitle {
+                    Text("· \(subtitle)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
 
             MetricRow(
                 label: "Ping",
-                value: internet.latestPing.map { String(format: "%.0f", $0) } ?? "—",
+                value: stats.latestPing.map { String(format: "%.0f", $0) } ?? "—",
                 unit: "ms",
-                color: pingColor(internet.latestPing)
+                color: pingColor(stats.latestPing)
             ) {
-                OptionalSparkline(internet.pingHistory, color: pingColor(internet.latestPing))
+                OptionalSparkline(stats.pingHistory, color: pingColor(stats.latestPing))
             }
 
             MetricRow(
                 label: "Jitter",
-                value: internet.jitter.map { String(format: "%.1f", $0) } ?? "—",
+                value: stats.jitter.map { String(format: "%.1f", $0) } ?? "—",
                 unit: "ms",
-                color: jitterColor(internet.jitter)
+                color: jitterColor(stats.jitter)
             ) {
-                jitterSparkline(from: internet.pingHistory)
+                jitterSparkline(from: stats.pingHistory)
             }
 
             MetricRow(
                 label: "Loss",
-                value: String(format: "%.0f", internet.lossPercent),
+                value: String(format: "%.0f", stats.lossPercent),
                 unit: "%",
-                color: lossColor(internet.lossPercent)
+                color: lossColor(stats.lossPercent)
             ) {
-                lossIndicator(internet.pingHistory)
+                lossIndicator(stats.pingHistory)
             }
         }
     }
@@ -342,7 +309,7 @@ struct NetworkMenuView: View {
                 NSApp.setActivationPolicy(.regular)
                 openWindow(id: "settings")
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                    NSApp.activate(ignoringOtherApps: true)
+                    NSApp.activate()
                     NSApp.windows.first { $0.title == "Settings" }?.makeKeyAndOrderFront(nil)
                 }
             }
@@ -370,6 +337,7 @@ struct NetworkMenuView: View {
         }
     }
 
+    // Per-sample jitter series for sparkline; HostStats.jitter is the mean of these values
     private func computeJitters(_ valid: [Double]) -> [Double] {
         guard valid.count >= 2 else { return [] }
         return zip(valid.dropFirst(), valid).map { abs($0 - $1) }
@@ -390,8 +358,7 @@ struct NetworkMenuView: View {
 
     private func signalColor(rssi: Int) -> Color {
         switch rssi {
-        case -50...0: .metricGreen
-        case -60..<(-50): .metricGreen
+        case -60...0: .metricGreen
         case -70..<(-60): .metricYellow
         default: .red
         }

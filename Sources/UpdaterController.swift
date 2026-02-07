@@ -13,7 +13,11 @@ final class UpdaterController: ObservableObject {
     var automaticallyChecksForUpdates: Bool {
         get { updaterController?.updater.automaticallyChecksForUpdates ?? false }
         set {
-            updaterController?.updater.automaticallyChecksForUpdates = newValue
+            guard let controller = updaterController else {
+                logger.debug("Cannot set automaticallyChecksForUpdates: updater not initialized")
+                return
+            }
+            controller.updater.automaticallyChecksForUpdates = newValue
             objectWillChange.send()
         }
     }
@@ -40,6 +44,10 @@ final class UpdaterController: ObservableObject {
     }
 
     func checkForUpdates() {
-        updaterController?.checkForUpdates(nil)
+        guard let controller = updaterController else {
+            logger.debug("Cannot check for updates: updater not initialized")
+            return
+        }
+        controller.checkForUpdates(nil)
     }
 }

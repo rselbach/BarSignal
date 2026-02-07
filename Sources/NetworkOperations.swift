@@ -1,6 +1,9 @@
 import Foundation
+import os
 
 actor NetworkOperations {
+    private let logger = Logger(subsystem: "com.rselbach.barsignal", category: "NetworkOperations")
+
     struct InterfaceStats: Sendable {
         let bytesIn: UInt64
         let bytesOut: UInt64
@@ -11,8 +14,9 @@ actor NetworkOperations {
         let ipv6: String?
     }
 
-    func getDefaultGateways() -> DefaultGateways {
-        guard let output = runProcess("/usr/sbin/netstat", arguments: ["-nr"]) else {
+    func getDefaultGateways() async -> DefaultGateways {
+        guard let output = await runProcess("/usr/sbin/netstat", arguments: ["-nr"]) else {
+            logger.debug("Failed to get routing table")
             return DefaultGateways(ipv4: nil, ipv6: nil)
         }
 
@@ -56,33 +60,36 @@ actor NetworkOperations {
         return DefaultGateways(ipv4: ipv4, ipv6: ipv6)
     }
 
-    func getFirstDNS() -> String? {
-        guard let output = runProcess("/usr/sbin/scutil", arguments: ["--dns"]) else {
+    func getFirstDNS() async -> String? {
+        guard let output = await runProcess("/usr/sbin/scutil", arguments: ["--dns"]) else {
+            logger.debug("Failed to get DNS configuration")
             return nil
         }
 
         for line in output.components(separatedBy: "\n") {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if trimmed.hasPrefix("nameserver[0]") {
-                let parts = trimmed.split(separator: ":")
+                let parts = trimmed.split(separator: ":", maxSplits: 2)
                 if parts.count >= 2 {
-                    return parts[1].trimmingCharacters(in: .whitespaces)
+                    return parts[1...].joined(separator: ":").trimmingCharacters(in: .whitespaces)
                 }
             }
         }
         return nil
     }
 
-    func pingHost(_ host: String) -> Double? {
+    func pingHost(_ host: String) async -> Double? {
         let isIPv6 = host.contains(":")
         let executable = isIPv6 ? "/sbin/ping6" : "/sbin/ping"
         var arguments = ["-c", "1"]
-        if !isIPv6 {
+        if isIPv6 {
+            arguments.append(contentsOf: ["-i", "2"])
+        } else {
             arguments.append(contentsOf: ["-t", "2"])
         }
         arguments.append(host)
 
-        guard let output = runProcess(executable, arguments: arguments, timeout: 3) else {
+        guard let output = await runProcess(executable, arguments: arguments, timeout: 3) else {
             return nil
         }
 
@@ -98,15 +105,28 @@ actor NetworkOperations {
         return nil
     }
 
-    func measureDNSLookup() -> Double? {
-        let start = Date()
-        let result = runProcess("/usr/bin/dig", arguments: ["google.com", "+stats", "+noall"], checkStatus: true)
-        guard result != nil else { return nil }
-        return Date().timeIntervalSince(start) * 1000
+    func measureDNSLookup() async -> Double? {
+        guard let output = await runProcess("/usr/bin/dig", arguments: ["google.com", "+noall", "+stats"], checkStatus: true) else {
+            return nil
+        }
+
+        // Parse dig's ";; Query time: X msec" line for accurate DNS timing
+        for line in output.components(separatedBy: "\n") {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix(";; Query time:") {
+                let parts = trimmed.split(separator: " ")
+                if parts.count >= 4, let ms = Int(parts[3]) {
+                    return Double(ms)
+                }
+            }
+        }
+
+        logger.debug("Could not parse dig query time from output")
+        return nil
     }
 
-    func getActiveInterfaceAddresses() -> [(name: String, addresses: [String])] {
-        guard let output = runProcess("/sbin/ifconfig", arguments: ["-a"]) else {
+    func getActiveInterfaceAddresses() async -> [(name: String, addresses: [String])] {
+        guard let output = await runProcess("/sbin/ifconfig", arguments: ["-a"]) else {
             return []
         }
 
@@ -176,30 +196,40 @@ actor NetworkOperations {
         return results.sorted { $0.name < $1.name }
     }
 
-    func getPrimaryInterface() -> String {
-        if let output = runProcess("/sbin/route", arguments: ["-n", "get", "default"]),
+    func getPrimaryInterface() async -> String {
+        if let output = await runProcess("/sbin/route", arguments: ["-n", "get", "default"]),
            let iface = parseInterface(from: output) {
             return iface
         }
 
-        if let output = runProcess("/sbin/route", arguments: ["-n", "get", "-inet6", "default"]),
+        if let output = await runProcess("/sbin/route", arguments: ["-n", "get", "-inet6", "default"]),
            let iface = parseInterface(from: output) {
             return iface
         }
 
+        logger.info("Could not determine primary interface, falling back to en0")
         return "en0"
     }
 
-    func getPublicIP() -> String? {
-        guard let output = runProcess("/usr/bin/curl", arguments: ["-s", "-m", "5", "https://api.ipify.org"]) else {
+    func getPublicIP() async -> String? {
+        guard let output = await runProcess("/usr/bin/curl", arguments: ["-s", "-m", "5", "https://api.ipify.org"]) else {
             return nil
         }
         let ip = output.trimmingCharacters(in: .whitespacesAndNewlines)
-        return ip.isEmpty ? nil : ip
+        guard !ip.isEmpty else { return nil }
+
+        let isIPv4 = ip.range(of: #"^\d{1,3}(\.\d{1,3}){3}$"#, options: .regularExpression) != nil
+        let isIPv6 = ip.contains(":") && ip.range(of: #"^[0-9a-fA-F:]+$"#, options: .regularExpression) != nil
+        guard isIPv4 || isIPv6 else {
+            logger.warning("Public IP response doesn't look like an IP: \(ip.prefix(100))")
+            return nil
+        }
+        return ip
     }
 
-    func getInterfaceStats(_ interface: String) -> InterfaceStats {
-        guard let output = runProcess("/usr/sbin/netstat", arguments: ["-ib", "-I", interface]) else {
+    func getInterfaceStats(_ interface: String) async -> InterfaceStats {
+        guard let output = await runProcess("/usr/sbin/netstat", arguments: ["-ib", "-I", interface]) else {
+            logger.debug("Failed to get interface stats for \(interface)")
             return InterfaceStats(bytesIn: 0, bytesOut: 0)
         }
 
@@ -226,53 +256,78 @@ actor NetworkOperations {
         for line in output.components(separatedBy: "\n") {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if trimmed.hasPrefix("interface:") {
-                let parts = trimmed.split(separator: ":")
+                let parts = trimmed.split(separator: ":", maxSplits: 2)
                 if parts.count >= 2 {
-                    return parts[1].trimmingCharacters(in: .whitespaces)
+                    return parts[1...].joined(separator: ":").trimmingCharacters(in: .whitespaces)
                 }
             }
         }
         return nil
     }
 
-    private func runProcess(
+    // Runs a subprocess off the actor's executor to enable true concurrency.
+    // Each call gets its own thread via DispatchQueue.global(), so multiple
+    // runProcess calls can execute simultaneously instead of serializing
+    // through the actor.
+    private nonisolated func runProcess(
         _ executable: String,
         arguments: [String],
         checkStatus: Bool = false,
         timeout: TimeInterval? = nil
-    ) -> String? {
-        let pipe = Pipe()
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = arguments
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
+    ) async -> String? {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global().async { [logger] in
+                let pipe = Pipe()
+                let errPipe = Pipe()
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: executable)
+                process.arguments = arguments
+                process.standardOutput = pipe
+                process.standardError = errPipe
 
-        do {
-            try process.run()
-        } catch {
-            return nil
-        }
+                do {
+                    try process.run()
+                } catch {
+                    logger.error("Failed to run \(executable): \(error.localizedDescription)")
+                    continuation.resume(returning: nil)
+                    return
+                }
 
-        if let timeout {
-            let deadline = Date().addingTimeInterval(timeout)
-            while process.isRunning && Date() < deadline {
-                Thread.sleep(forTimeInterval: 0.05)
+                if let timeout {
+                    let deadline = Date().addingTimeInterval(timeout)
+                    while process.isRunning && Date() < deadline {
+                        Thread.sleep(forTimeInterval: 0.05)
+                    }
+                    if process.isRunning {
+                        process.terminate()
+                        process.waitUntilExit()
+                        let cmd = ([executable] + arguments).joined(separator: " ")
+                        logger.warning("Process timed out after \(timeout)s: \(cmd)")
+                        continuation.resume(returning: nil)
+                        return
+                    }
+                }
+
+                // Read stdout BEFORE waitUntilExit to avoid pipe buffer deadlock
+                let data = pipe.fileHandleForReading.readDataToEndOfFile()
+
+                if timeout == nil {
+                    process.waitUntilExit()
+                }
+
+                if process.terminationStatus != 0 {
+                    let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+                    let stderr = String(data: errData, encoding: .utf8) ?? ""
+                    let cmd = ([executable] + arguments).joined(separator: " ")
+                    logger.debug("Process exited with status \(process.terminationStatus): \(cmd)\(stderr.isEmpty ? "" : " stderr: \(stderr)")")
+                    if checkStatus {
+                        continuation.resume(returning: nil)
+                        return
+                    }
+                }
+
+                continuation.resume(returning: String(data: data, encoding: .utf8))
             }
-            if process.isRunning {
-                process.terminate()
-                process.waitUntilExit()
-                return nil
-            }
-        } else {
-            process.waitUntilExit()
         }
-
-        if checkStatus && process.terminationStatus != 0 {
-            return nil
-        }
-
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        return String(data: data, encoding: .utf8)
     }
 }

@@ -12,12 +12,15 @@ actor NetworkOperations {
         static let dig = "/usr/bin/dig"
         static let ifconfig = "/sbin/ifconfig"
         static let route = "/sbin/route"
-        static let curl = "/usr/bin/curl"
     }
 
     private enum CommandTimeout {
         static let defaultSmall = 2.0
         static let defaultMedium = 4.0
+    }
+
+    private enum ExternalEndpoint {
+        static let publicIP = "https://api.ipify.org"
     }
 
     struct InterfaceStats: Sendable {
@@ -256,17 +259,33 @@ actor NetworkOperations {
         return "en0"
     }
 
-    func getPublicIP() -> String? {
-        guard let output = runProcess(
-            Command.curl,
-            arguments: ["-s", "-m", "5", "https://api.ipify.org"],
-            timeout: CommandTimeout.defaultMedium
-        ) else {
-            logger.error("Failed to fetch public IP")
+    func getPublicIP() async -> String? {
+        guard let url = URL(string: ExternalEndpoint.publicIP) else {
+            logger.error("Invalid public IP URL")
             return nil
         }
-        let ip = output.trimmingCharacters(in: .whitespacesAndNewlines)
-        return ip.isEmpty ? nil : ip
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = CommandTimeout.defaultMedium
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse else {
+                logger.error("Failed to fetch public IP: invalid response type")
+                return nil
+            }
+            guard (200..<300).contains(http.statusCode) else {
+                logger.error("Failed to fetch public IP: HTTP \(http.statusCode)")
+                return nil
+            }
+
+            let ip = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return ip.isEmpty ? nil : ip
+        } catch {
+            logger.error("Failed to fetch public IP: \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
     }
 
     func getInterfaceStats(_ interface: String) -> InterfaceStats {

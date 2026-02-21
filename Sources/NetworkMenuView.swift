@@ -112,7 +112,11 @@ struct NetworkMenuView: View {
         HStack {
             Image(systemName: "wifi.slash")
                 .foregroundStyle(.secondary)
-            Text("Not connected to WiFi")
+            if monitor.needsLocationForWifi {
+                Text("Location permission needed for Wi-Fi SSID")
+            } else {
+                Text("Not connected to WiFi")
+            }
                 .foregroundStyle(.secondary)
         }
     }

@@ -10,6 +10,7 @@ class NetworkMonitor: ObservableObject {
     @Published var networkInfo: NetworkInfo?
     @Published var lastRefreshDate: Date?
     @Published private(set) var isRefreshing = false
+    @Published private(set) var needsLocationForWifi = false
 
     private var refreshTask: Task<Void, Never>?
     private let historySize = 30
@@ -235,31 +236,36 @@ class NetworkMonitor: ObservableObject {
     private func getWiFiSnapshot() async -> WiFiSnapshot? {
         let iface = CWWiFiClient.shared().interface()
 
-        if let iface, let ssid = iface.ssid() {
-            let band: String
-            if let channel = iface.wlanChannel() {
-                switch channel.channelBand {
-                case .band2GHz: band = "2.4 GHz"
-                case .band5GHz: band = "5 GHz"
-                case .band6GHz: band = "6 GHz"
-                case .bandUnknown: band = "Unknown"
-                @unknown default: band = "Unknown"
-                }
-            } else {
-                band = "Unknown"
-            }
-
-            return WiFiSnapshot(
-                ssid: ssid,
-                band: band,
-                channel: iface.wlanChannel()?.channelNumber ?? 0,
-                rssi: iface.rssiValue(),
-                noise: iface.noiseMeasurement(),
-                txRate: iface.transmitRate()
-            )
+        guard let iface else {
+            needsLocationForWifi = false
+            return nil
         }
 
-        return nil
+        guard let ssid = iface.ssid() else {
+            needsLocationForWifi = true
+            return nil
+        }
+
+        needsLocationForWifi = false
+        var band = "Unknown"
+        if let channel = iface.wlanChannel() {
+            switch channel.channelBand {
+            case .band2GHz: band = "2.4 GHz"
+            case .band5GHz: band = "5 GHz"
+            case .band6GHz: band = "6 GHz"
+            case .bandUnknown: band = "Unknown"
+            @unknown default: band = "Unknown"
+            }
+        }
+
+        return WiFiSnapshot(
+            ssid: ssid,
+            band: band,
+            channel: iface.wlanChannel()?.channelNumber ?? 0,
+            rssi: iface.rssiValue(),
+            noise: iface.noiseMeasurement(),
+            txRate: iface.transmitRate()
+        }
     }
 
     private func updateRouterStats(gateways: NetworkOperations.DefaultGateways) async -> Bool {

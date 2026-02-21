@@ -15,6 +15,11 @@ actor NetworkOperations {
         static let curl = "/usr/bin/curl"
     }
 
+    private enum CommandTimeout {
+        static let defaultSmall = 2.0
+        static let defaultMedium = 4.0
+    }
+
     struct InterfaceStats: Sendable {
         let bytesIn: UInt64
         let bytesOut: UInt64
@@ -26,7 +31,11 @@ actor NetworkOperations {
     }
 
     func getDefaultGateways() -> DefaultGateways {
-        guard let output = runProcess(Command.netstat, arguments: ["-nr"]) else {
+        guard let output = runProcess(
+            Command.netstat,
+            arguments: ["-nr"],
+            timeout: CommandTimeout.defaultSmall
+        ) else {
             logger.error("Failed to get default gateways")
             return DefaultGateways(ipv4: nil, ipv6: nil)
         }
@@ -76,7 +85,11 @@ actor NetworkOperations {
     }
 
     func getFirstDNS() -> String? {
-        guard let output = runProcess(Command.scutil, arguments: ["--dns"]) else {
+        guard let output = runProcess(
+            Command.scutil,
+            arguments: ["--dns"],
+            timeout: CommandTimeout.defaultSmall
+        ) else {
             logger.error("Failed to read system DNS configuration")
             return nil
         }
@@ -138,7 +151,11 @@ actor NetworkOperations {
     }
 
     func getActiveInterfaceAddresses() -> [(name: String, addresses: [String])] {
-        guard let output = runProcess(Command.ifconfig, arguments: ["-a"]) else {
+        guard let output = runProcess(
+            Command.ifconfig,
+            arguments: ["-a"],
+            timeout: CommandTimeout.defaultSmall
+        ) else {
             logger.error("Failed to read interface list")
             return []
         }
@@ -210,12 +227,20 @@ actor NetworkOperations {
     }
 
     func getPrimaryInterface() -> String {
-        if let output = runProcess(Command.route, arguments: ["-n", "get", "default"]),
+        if let output = runProcess(
+            Command.route,
+            arguments: ["-n", "get", "default"],
+            timeout: CommandTimeout.defaultSmall
+        ),
            let iface = parseInterface(from: output) {
             return iface
         }
 
-        if let output = runProcess(Command.route, arguments: ["-n", "get", "-inet6", "default"]),
+        if let output = runProcess(
+            Command.route,
+            arguments: ["-n", "get", "-inet6", "default"],
+            timeout: CommandTimeout.defaultSmall
+        ),
            let iface = parseInterface(from: output) {
             return iface
         }
@@ -231,7 +256,11 @@ actor NetworkOperations {
     }
 
     func getPublicIP() -> String? {
-        guard let output = runProcess(Command.curl, arguments: ["-s", "-m", "5", "https://api.ipify.org"]) else {
+        guard let output = runProcess(
+            Command.curl,
+            arguments: ["-s", "-m", "5", "https://api.ipify.org"],
+            timeout: CommandTimeout.defaultMedium
+        ) else {
             logger.error("Failed to fetch public IP")
             return nil
         }
@@ -240,7 +269,11 @@ actor NetworkOperations {
     }
 
     func getInterfaceStats(_ interface: String) -> InterfaceStats {
-        guard let output = runProcess(Command.netstat, arguments: ["-ib", "-I", interface]) else {
+        guard let output = runProcess(
+            Command.netstat,
+            arguments: ["-ib", "-I", interface],
+            timeout: CommandTimeout.defaultSmall
+        ) else {
             logger.error("Failed to read interface stats for: \(interface, privacy: .public)")
             return InterfaceStats(bytesIn: 0, bytesOut: 0)
         }

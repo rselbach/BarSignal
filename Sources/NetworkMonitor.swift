@@ -268,10 +268,7 @@ class NetworkMonitor: ObservableObject {
             return false
         }
 
-        let operation = ops
-        let ping = await Task.detached(priority: .utility) {
-            await operation.pingHost(gateway)
-        }.value
+        let ping = await ops.pingHost(gateway)
 
         if var existing = routerStats, existing.ip == gateway {
             existing.pingHistory.append(ping)
@@ -298,10 +295,7 @@ class NetworkMonitor: ObservableObject {
         }
 
         let host = gateways.ipv4 != nil ? "1.1.1.1" : "2606:4700:4700::1111"
-        let operation = ops
-        let ping = await Task.detached(priority: .utility) {
-            await operation.pingHost(host)
-        }.value
+        let ping = await ops.pingHost(host)
 
         if var existing = internetStats, existing.ip == host {
             existing.pingHistory.append(ping)
@@ -327,10 +321,7 @@ class NetworkMonitor: ObservableObject {
             return false
         }
 
-        let operation = ops
-        let lookup = await Task.detached(priority: .utility) {
-            await operation.measureDNSLookup(dnsServer: dns)
-        }.value
+        let lookup = await ops.measureDNSLookup(dnsServer: dns)
 
         if var existing = dnsStats, existing.ip == dns {
             existing.lookupHistory.append(lookup)
@@ -348,38 +339,36 @@ class NetworkMonitor: ObservableObject {
     private func updateNetworkInfo() async {
         let now = Date()
         let snapshot = await getInterfaceSnapshot(now)
-        let operation = ops
-        let statsTask = Task.detached(priority: .utility) {
-            await operation.getInterfaceStats(snapshot.interfaceName)
-        }
-
-        var publicIP: String?
-        if allowExternalChecks {
-            if let cached = publicIPCache,
-               now.timeIntervalSince(cached.fetchedAt) < publicIPCacheDuration {
-                publicIP = cached.ip
-            } else {
-                publicIP = await Task.detached(priority: .utility) {
-                    await operation.getPublicIP()
-                }.value
-                if let ip = publicIP {
-                    publicIPCache = (ip, Date())
-                }
-            }
-        } else {
-            publicIPCache = nil
-            publicIP = nil
-        }
-
-        let stats = await statsTask.value
+        async let interfaceStats = ops.getInterfaceStats(snapshot.interfaceName)
+        async let publicIP = resolvePublicIP(now: now)
+        let stats = await interfaceStats
+        let resolvedPublicIP = await publicIP
 
         networkInfo = NetworkInfo(
             interfaces: snapshot.interfaces,
-            publicIP: publicIP,
+            publicIP: resolvedPublicIP,
             interfaceName: snapshot.interfaceName,
             bytesIn: stats.bytesIn,
             bytesOut: stats.bytesOut
         )
+    }
+
+    private func resolvePublicIP(now: Date) async -> String? {
+        if !allowExternalChecks {
+            publicIPCache = nil
+            return nil
+        }
+
+        if let cached = publicIPCache,
+           now.timeIntervalSince(cached.fetchedAt) < publicIPCacheDuration {
+            return cached.ip
+        }
+
+        let ip = await ops.getPublicIP()
+        if let ip {
+            publicIPCache = (ip, Date())
+        }
+        return ip
     }
 
     private func getInterfaceSnapshot(_ now: Date) async -> (

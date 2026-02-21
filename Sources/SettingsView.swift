@@ -10,6 +10,7 @@ struct SettingsView: View {
     @AppStorage(AppSettings.Keys.allowExternalChecks) private var allowExternalChecks = true
     private let logger = Logger(subsystem: "com.rselbach.barsignal", category: "SettingsView")
     @Environment(\.dismiss) private var dismiss
+    @State private var isSyncingLaunchAtLogin = false
     @State private var launchAtLoginError: String?
 
     var body: some View {
@@ -24,6 +25,9 @@ struct SettingsView: View {
 
             Toggle("Launch at login", isOn: $launchAtLogin)
                 .onChange(of: launchAtLogin) { _, newValue in
+                    guard !isSyncingLaunchAtLogin else {
+                        return
+                    }
                     setLaunchAtLogin(newValue)
                 }
 
@@ -38,7 +42,9 @@ struct SettingsView: View {
         .padding()
         .frame(width: 300)
         .onAppear {
+            isSyncingLaunchAtLogin = true
             launchAtLogin = SMAppService.mainApp.status == .enabled
+            isSyncingLaunchAtLogin = false
         }
         .onDisappear {
             NSApp.setActivationPolicy(.accessory)

@@ -15,6 +15,8 @@ class NetworkMonitor: ObservableObject {
 
     private var refreshTask: Task<Void, Never>?
     private let historySize = 30
+    private let internetIPv4Host = "1.1.1.1"
+    private let internetIPv6Host = "2606:4700:4700::1111"
     private let activeRefreshInterval: TimeInterval = 1.5
     private let idleRefreshInterval: TimeInterval = 4
     private let heavyRefreshIntervalActive: TimeInterval = 4
@@ -311,7 +313,7 @@ class NetworkMonitor: ObservableObject {
             return false
         }
 
-        let host = gateways.ipv4 != nil ? "1.1.1.1" : "2606:4700:4700::1111"
+        let host = gateways.ipv4 != nil ? internetIPv4Host : internetIPv6Host
         let ping = await ops.pingHost(host)
 
         if var existing = internetStats, existing.ip == host {

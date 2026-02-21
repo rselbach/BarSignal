@@ -138,6 +138,10 @@ class NetworkMonitor: ObservableObject {
         startMonitoring()
     }
 
+    deinit {
+        refreshTask?.cancel()
+    }
+
     func startMonitoring() {
         refreshTask?.cancel()
         refreshTask = Task {

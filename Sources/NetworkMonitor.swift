@@ -37,6 +37,10 @@ class NetworkMonitor: ObservableObject {
         UserDefaults.standard.bool(forKey: AppSettings.Keys.allowExternalChecks)
     }
 
+    var externalChecksEnabled: Bool {
+        allowExternalChecks
+    }
+
     struct WiFiInfo {
         let ssid: String
         let band: String

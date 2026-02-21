@@ -58,7 +58,11 @@ struct NetworkMenuView: View {
             if let internet = monitor.internetStats {
                 internetSection(internet)
             } else if monitor.networkInfo != nil {
-                placeholderSection("Internet", detail: "No external result yet")
+                if monitor.externalChecksEnabled {
+                    placeholderSection("Internet", detail: "No external result yet")
+                } else {
+                    placeholderSection("Internet", detail: "Enable external checks in Settings")
+                }
             }
 
             Divider().padding(.vertical, 8)
@@ -66,7 +70,11 @@ struct NetworkMenuView: View {
             if let dns = monitor.dnsStats {
                 dnsSection(dns)
             } else if monitor.networkInfo != nil {
-                placeholderSection("DNS", detail: "No external result yet")
+                if monitor.externalChecksEnabled {
+                    placeholderSection("DNS", detail: "No external result yet")
+                } else {
+                    placeholderSection("DNS", detail: "Enable external checks in Settings")
+                }
             }
 
             Divider().padding(.vertical, 8)

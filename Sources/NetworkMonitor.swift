@@ -252,7 +252,7 @@ class NetworkMonitor: ObservableObject {
         }
 
         guard let ssid = iface.ssid() else {
-            let locationStatus = CLLocationManager.authorizationStatus()
+            let locationStatus = CLLocationManager().authorizationStatus
             switch locationStatus {
             case .notDetermined, .restricted, .denied:
                 needsLocationForWifi = true

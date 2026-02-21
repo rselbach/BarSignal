@@ -141,7 +141,8 @@ actor NetworkOperations {
         let result = runProcess(
             Command.dig,
             arguments: ["@\(dnsServer)", ".", "soa", "+time=1", "+tries=1", "+short", "+noall", "+stats"],
-            checkStatus: true
+            checkStatus: true,
+            timeout: CommandTimeout.defaultSmall
         )
         guard result != nil else {
             logger.error("DNS lookup failed for server: \(dnsServer, privacy: .private)")

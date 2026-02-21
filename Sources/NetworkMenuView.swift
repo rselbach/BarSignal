@@ -23,7 +23,6 @@ struct NetworkMenuView: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismiss) private var dismiss
     @State private var copiedIP = false
-    @State private var isRefreshing = false
     private static let timeFormatter = RelativeDateTimeFormatter()
 
     var body: some View {
@@ -356,15 +355,12 @@ struct NetworkMenuView: View {
     private var footerSection: some View {
         HStack {
             Button {
-                guard !isRefreshing else { return }
-                isRefreshing = true
                 Task {
                     await monitor.refresh()
-                    isRefreshing = false
                 }
             } label: {
                 HStack(spacing: 6) {
-                    if isRefreshing {
+                    if monitor.isRefreshing {
                         ProgressView()
                             .controlSize(.small)
                     }
@@ -372,7 +368,7 @@ struct NetworkMenuView: View {
                 }
             }
             .buttonStyle(.borderless)
-            .disabled(isRefreshing)
+            .disabled(monitor.isRefreshing)
 
             Spacer()
 

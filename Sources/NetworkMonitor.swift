@@ -9,6 +9,7 @@ class NetworkMonitor: ObservableObject {
     @Published var dnsStats: DNSStats?
     @Published var networkInfo: NetworkInfo?
     @Published var lastRefreshDate: Date?
+    @Published private(set) var isRefreshing = false
 
     private var refreshTask: Task<Void, Never>?
     private let historySize = 30
@@ -152,6 +153,12 @@ class NetworkMonitor: ObservableObject {
     }
 
     func refresh() async {
+        guard !isRefreshing else {
+            return
+        }
+        isRefreshing = true
+        defer { isRefreshing = false }
+
         await updateWiFiInfo()
         let now = Date()
         let shouldUpdateHeavy = !isFailureBackoffActive(at: now)

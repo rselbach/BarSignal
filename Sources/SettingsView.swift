@@ -2,12 +2,15 @@ import AppKit
 import ServiceManagement
 import Sparkle
 import SwiftUI
+import os
 
 struct SettingsView: View {
     @ObservedObject var updaterController: UpdaterController
     @AppStorage("launchAtLogin") private var launchAtLogin = false
     @AppStorage("allowExternalChecks") private var allowExternalChecks = true
+    private let logger = Logger(subsystem: "com.rselbach.barsignal", category: "SettingsView")
     @Environment(\.dismiss) private var dismiss
+    @State private var launchAtLoginError: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -40,6 +43,18 @@ struct SettingsView: View {
         .onDisappear {
             NSApp.setActivationPolicy(.accessory)
         }
+        .alert("Unable to update launch-at-login", isPresented: Binding(
+            get: { launchAtLoginError != nil },
+            set: { if !$0 { launchAtLoginError = nil } }
+        )) {
+            Button("OK", role: .cancel) {
+                launchAtLoginError = nil
+            }
+        } message: {
+            if let launchAtLoginError {
+                Text(launchAtLoginError)
+            }
+        }
     }
 
     private var automaticallyChecksForUpdates: Binding<Bool> {
@@ -56,8 +71,11 @@ struct SettingsView: View {
             } else {
                 try SMAppService.mainApp.unregister()
             }
+            launchAtLogin = SMAppService.mainApp.status == .enabled
         } catch {
-            print("Failed to \(enabled ? "enable" : "disable") launch at login: \(error)")
+            launchAtLogin = SMAppService.mainApp.status == .enabled
+            logger.error("Failed to \(enabled ? "enable" : "disable") launch at login: \(error.localizedDescription, privacy: .public)")
+            launchAtLoginError = "Failed to \(enabled ? "enable" : "disable") launch at login: \(error.localizedDescription)"
         }
     }
 }

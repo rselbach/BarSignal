@@ -1,6 +1,20 @@
 import Foundation
+import os
 
 actor NetworkOperations {
+    private let logger = Logger(subsystem: "com.rselbach.barsignal", category: "NetworkOperations")
+
+    private enum Command {
+        static let netstat = "/usr/sbin/netstat"
+        static let scutil = "/usr/sbin/scutil"
+        static let ping = "/sbin/ping"
+        static let ping6 = "/sbin/ping6"
+        static let dig = "/usr/bin/dig"
+        static let ifconfig = "/sbin/ifconfig"
+        static let route = "/sbin/route"
+        static let curl = "/usr/bin/curl"
+    }
+
     struct InterfaceStats: Sendable {
         let bytesIn: UInt64
         let bytesOut: UInt64
@@ -12,7 +26,8 @@ actor NetworkOperations {
     }
 
     func getDefaultGateways() -> DefaultGateways {
-        guard let output = runProcess("/usr/sbin/netstat", arguments: ["-nr"]) else {
+        guard let output = runProcess(Command.netstat, arguments: ["-nr"]) else {
+            logger.error("Failed to get default gateways")
             return DefaultGateways(ipv4: nil, ipv6: nil)
         }
 
@@ -57,25 +72,27 @@ actor NetworkOperations {
     }
 
     func getFirstDNS() -> String? {
-        guard let output = runProcess("/usr/sbin/scutil", arguments: ["--dns"]) else {
+        guard let output = runProcess(Command.scutil, arguments: ["--dns"]) else {
+            logger.error("Failed to read system DNS configuration")
             return nil
         }
 
         for line in output.components(separatedBy: "\n") {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if trimmed.hasPrefix("nameserver[0]") {
-                let parts = trimmed.split(separator: ":")
-                if parts.count >= 2 {
+                let parts = trimmed.split(separator: ":", maxSplits: 1)
+                if parts.count == 2 {
                     return parts[1].trimmingCharacters(in: .whitespaces)
                 }
             }
         }
+        logger.error("Failed to parse a system DNS server from scutil output")
         return nil
     }
 
     func pingHost(_ host: String) -> Double? {
         let isIPv6 = host.contains(":")
-        let executable = isIPv6 ? "/sbin/ping6" : "/sbin/ping"
+        let executable = isIPv6 ? Command.ping6 : Command.ping
         var arguments = ["-c", "1"]
         if !isIPv6 {
             arguments.append(contentsOf: ["-t", "2"])
@@ -83,6 +100,7 @@ actor NetworkOperations {
         arguments.append(host)
 
         guard let output = runProcess(executable, arguments: arguments, timeout: 3) else {
+            logger.error("Ping failed for host: \(host, privacy: .private)")
             return nil
         }
 
@@ -104,16 +122,20 @@ actor NetworkOperations {
 
         let start = Date()
         let result = runProcess(
-            "/usr/bin/dig",
+            Command.dig,
             arguments: ["@\(dnsServer)", ".", "soa", "+time=1", "+tries=1", "+short", "+noall", "+stats"],
             checkStatus: true
         )
-        guard result != nil else { return nil }
+        guard result != nil else {
+            logger.error("DNS lookup failed for server: \(dnsServer, privacy: .private)")
+            return nil
+        }
         return Date().timeIntervalSince(start) * 1000
     }
 
     func getActiveInterfaceAddresses() -> [(name: String, addresses: [String])] {
-        guard let output = runProcess("/sbin/ifconfig", arguments: ["-a"]) else {
+        guard let output = runProcess(Command.ifconfig, arguments: ["-a"]) else {
+            logger.error("Failed to read interface list")
             return []
         }
 
@@ -184,21 +206,29 @@ actor NetworkOperations {
     }
 
     func getPrimaryInterface() -> String {
-        if let output = runProcess("/sbin/route", arguments: ["-n", "get", "default"]),
+        if let output = runProcess(Command.route, arguments: ["-n", "get", "default"]),
            let iface = parseInterface(from: output) {
             return iface
         }
 
-        if let output = runProcess("/sbin/route", arguments: ["-n", "get", "-inet6", "default"]),
+        if let output = runProcess(Command.route, arguments: ["-n", "get", "-inet6", "default"]),
            let iface = parseInterface(from: output) {
             return iface
         }
 
+        let active = getActiveInterfaceAddresses()
+        if let fallback = active.first?.name {
+            logger.warning("Falling back to primary interface from active list: \(fallback, privacy: .public)")
+            return fallback
+        }
+
+        logger.error("No primary interface could be resolved; defaulting to en0")
         return "en0"
     }
 
     func getPublicIP() -> String? {
-        guard let output = runProcess("/usr/bin/curl", arguments: ["-s", "-m", "5", "https://api.ipify.org"]) else {
+        guard let output = runProcess(Command.curl, arguments: ["-s", "-m", "5", "https://api.ipify.org"]) else {
+            logger.error("Failed to fetch public IP")
             return nil
         }
         let ip = output.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -206,7 +236,8 @@ actor NetworkOperations {
     }
 
     func getInterfaceStats(_ interface: String) -> InterfaceStats {
-        guard let output = runProcess("/usr/sbin/netstat", arguments: ["-ib", "-I", interface]) else {
+        guard let output = runProcess(Command.netstat, arguments: ["-ib", "-I", interface]) else {
+            logger.error("Failed to read interface stats for: \(interface, privacy: .public)")
             return InterfaceStats(bytesIn: 0, bytesOut: 0)
         }
 
@@ -249,11 +280,12 @@ actor NetworkOperations {
         timeout: TimeInterval? = nil
     ) -> String? {
         let pipe = Pipe()
+        let errorPipe = Pipe()
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
         process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
+        process.standardError = errorPipe
 
         let sem = DispatchSemaphore(value: 0)
         process.terminationHandler = { _ in
@@ -263,6 +295,7 @@ actor NetworkOperations {
         do {
             try process.run()
         } catch {
+            logger.error("Process failed to start: \(executable, privacy: .public)")
             return nil
         }
 
@@ -270,10 +303,27 @@ actor NetworkOperations {
             if sem.wait(timeout: .now() + timeout) == .timedOut {
                 process.terminate()
                 _ = sem.wait(timeout: .now() + 1)
+                let errorData = errorPipe.fileHandleForReading.readDataToEndOfFile()
+                let errorText = String(data: errorData, encoding: .utf8) ?? ""
+                if !errorText.isEmpty {
+                    logger.error("Command timed out: \(executable, privacy: .public) \(arguments.joined(separator: " "), privacy: .public) stderr: \(errorText, privacy: .public)")
+                } else {
+                    logger.error("Command timed out: \(executable, privacy: .public) \(arguments.joined(separator: " "), privacy: .public)")
+                }
                 return nil
             }
         } else {
             _ = sem.wait(timeout: .distantFuture)
+        }
+
+        let errorData = errorPipe.fileHandleForReading.readDataToEndOfFile()
+        let errorText = String(data: errorData, encoding: .utf8) ?? ""
+        if process.terminationStatus != 0 {
+            if !errorText.isEmpty {
+                logger.error("Command failed (\(process.terminationStatus)): \(executable, privacy: .public) \(arguments.joined(separator: " "), privacy: .public) stderr: \(errorText, privacy: .public)")
+            } else {
+                logger.error("Command failed (\(process.terminationStatus)): \(executable, privacy: .public) \(arguments.joined(separator: " "), privacy: .public)")
+            }
         }
 
         if checkStatus && process.terminationStatus != 0 {

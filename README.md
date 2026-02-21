@@ -4,7 +4,7 @@ A macOS menubar app that displays network diagnostics.
 
 ## Requirements
 
-- macOS 13.0+
+- macOS 14.0+
 - Xcode 15+ or Swift 5.9+
 
 ## Building

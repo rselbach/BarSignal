@@ -6,6 +6,7 @@ import SwiftUI
 struct SettingsView: View {
     @ObservedObject var updaterController: UpdaterController
     @AppStorage("launchAtLogin") private var launchAtLogin = false
+    @AppStorage("allowExternalChecks") private var allowExternalChecks = true
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -14,6 +15,9 @@ struct SettingsView: View {
                 .font(.headline)
 
             Toggle("Check for updates automatically", isOn: automaticallyChecksForUpdates)
+
+            Toggle("Allow external network checks", isOn: $allowExternalChecks)
+                .help("Controls optional checks that reach external hosts (public IP, internet latency, DNS latency).")
 
             Toggle("Launch at login", isOn: $launchAtLogin)
                 .onChange(of: launchAtLogin) { _, newValue in

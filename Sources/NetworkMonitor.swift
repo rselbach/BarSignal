@@ -11,10 +11,22 @@ class NetworkMonitor: ObservableObject {
 
     private var refreshTask: Task<Void, Never>?
     private let historySize = 30
+    private let heavyRefreshInterval: TimeInterval = 8
+    private let interfaceSnapshotDuration: TimeInterval = 10
+    private let gatewayCacheDuration: TimeInterval = 8
     private var publicIPCache: (ip: String, fetchedAt: Date)?
     private let publicIPCacheDuration: TimeInterval = 300
 
     private let ops = NetworkOperations()
+    private var lastHeavyUpdate = Date.distantPast
+    private var lastGatewayLookup = Date.distantPast
+    private var interfaceCache: (interfaces: [(name: String, addresses: [String])], fetchedAt: Date)?
+    private var primaryInterfaceCache: (interface: String, fetchedAt: Date)?
+    private var gatewayCache = NetworkOperations.DefaultGateways(ipv4: nil, ipv6: nil)
+
+    private var allowExternalChecks: Bool {
+        UserDefaults.standard.bool(forKey: "allowExternalChecks")
+    }
 
     struct WiFiInfo {
         let ssid: String
@@ -122,15 +134,27 @@ class NetworkMonitor: ObservableObject {
 
     func refresh() async {
         await updateWiFiInfo()
+        let now = Date()
+        let shouldUpdateHeavy = now.timeIntervalSince(lastHeavyUpdate) >= heavyRefreshInterval
 
-        let gateways = await ops.getDefaultGateways()
-
-        async let router: Void = updateRouterStats(gateways: gateways)
-        async let internet: Void = updateInternetStats(gateways: gateways)
-        async let dns: Void = updateDNSStats()
         async let network: Void = updateNetworkInfo()
 
-        _ = await (router, internet, dns, network)
+        if shouldUpdateHeavy {
+            lastHeavyUpdate = now
+            let gateways = await getCachedGateways(now)
+            async let router: Void = updateRouterStats(gateways: gateways)
+            if allowExternalChecks {
+                async let internet: Void = updateInternetStats(gateways: gateways)
+                async let dns: Void = updateDNSStats()
+                _ = await (router, internet, dns, network)
+            } else {
+                internetStats = nil
+                dnsStats = nil
+                _ = await (router, network)
+            }
+        } else {
+            _ = await network
+        }
     }
 
     private func updateWiFiInfo() async {
@@ -226,6 +250,11 @@ class NetworkMonitor: ObservableObject {
     }
 
     private func updateInternetStats(gateways: NetworkOperations.DefaultGateways) async {
+        guard allowExternalChecks else {
+            internetStats = nil
+            return
+        }
+
         guard gateways.ipv4 != nil || gateways.ipv6 != nil else {
             internetStats = nil
             return
@@ -246,12 +275,17 @@ class NetworkMonitor: ObservableObject {
     }
 
     private func updateDNSStats() async {
+        guard allowExternalChecks else {
+            dnsStats = nil
+            return
+        }
+
         guard let dns = await ops.getFirstDNS() else {
             dnsStats = nil
             return
         }
 
-        let lookup = await ops.measureDNSLookup()
+        let lookup = await ops.measureDNSLookup(dnsServer: dns)
 
         if var existing = dnsStats, existing.ip == dns {
             existing.lookupHistory.append(lookup)
@@ -265,18 +299,24 @@ class NetworkMonitor: ObservableObject {
     }
 
     private func updateNetworkInfo() async {
-        let interfaces = await ops.getActiveInterfaceAddresses()
-        let interfaceName = await ops.getPrimaryInterface()
+        let now = Date()
+        let interfaces = await getCachedInterfaces(now)
+        let interfaceName = await getCachedPrimaryInterface(now)
 
         var publicIP: String?
-        if let cached = publicIPCache,
-           Date().timeIntervalSince(cached.fetchedAt) < publicIPCacheDuration {
-            publicIP = cached.ip
-        } else {
-            publicIP = await ops.getPublicIP()
-            if let ip = publicIP {
-                publicIPCache = (ip, Date())
+        if allowExternalChecks {
+            if let cached = publicIPCache,
+               Date().timeIntervalSince(cached.fetchedAt) < publicIPCacheDuration {
+                publicIP = cached.ip
+            } else {
+                publicIP = await ops.getPublicIP()
+                if let ip = publicIP {
+                    publicIPCache = (ip, Date())
+                }
             }
+        } else {
+            publicIPCache = nil
+            publicIP = nil
         }
 
         let stats = await ops.getInterfaceStats(interfaceName)
@@ -288,5 +328,38 @@ class NetworkMonitor: ObservableObject {
             bytesIn: stats.bytesIn,
             bytesOut: stats.bytesOut
         )
+    }
+
+    private func getCachedInterfaces(_ now: Date) async -> [(name: String, addresses: [String])] {
+        if let cached = interfaceCache,
+           now.timeIntervalSince(cached.fetchedAt) < interfaceSnapshotDuration {
+            return cached.interfaces
+        }
+
+        let interfaces = await ops.getActiveInterfaceAddresses()
+        interfaceCache = (interfaces: interfaces, fetchedAt: now)
+        return interfaces
+    }
+
+    private func getCachedPrimaryInterface(_ now: Date) async -> String {
+        if let cached = primaryInterfaceCache,
+           now.timeIntervalSince(cached.fetchedAt) < interfaceSnapshotDuration {
+            return cached.interface
+        }
+
+        let interface = await ops.getPrimaryInterface()
+        primaryInterfaceCache = (interface: interface, fetchedAt: now)
+        return interface
+    }
+
+    private func getCachedGateways(_ now: Date) async -> NetworkOperations.DefaultGateways {
+        if now.timeIntervalSince(lastGatewayLookup) < gatewayCacheDuration {
+            return gatewayCache
+        }
+
+        let gateways = await ops.getDefaultGateways()
+        gatewayCache = gateways
+        lastGatewayLookup = now
+        return gateways
     }
 }

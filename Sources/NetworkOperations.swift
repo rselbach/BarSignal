@@ -98,9 +98,16 @@ actor NetworkOperations {
         return nil
     }
 
-    func measureDNSLookup() -> Double? {
+    func measureDNSLookup(dnsServer: String?) -> Double? {
+        guard var dnsServer = dnsServer, !dnsServer.isEmpty else { return nil }
+        dnsServer = dnsServer.split(separator: "%").first.map(String.init) ?? dnsServer
+
         let start = Date()
-        let result = runProcess("/usr/bin/dig", arguments: ["google.com", "+stats", "+noall"], checkStatus: true)
+        let result = runProcess(
+            "/usr/bin/dig",
+            arguments: ["@\(dnsServer)", ".", "soa", "+time=1", "+tries=1", "+short", "+noall", "+stats"],
+            checkStatus: true
+        )
         guard result != nil else { return nil }
         return Date().timeIntervalSince(start) * 1000
     }
@@ -248,6 +255,11 @@ actor NetworkOperations {
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
 
+        let sem = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in
+            sem.signal()
+        }
+
         do {
             try process.run()
         } catch {
@@ -255,17 +267,13 @@ actor NetworkOperations {
         }
 
         if let timeout {
-            let deadline = Date().addingTimeInterval(timeout)
-            while process.isRunning && Date() < deadline {
-                Thread.sleep(forTimeInterval: 0.05)
-            }
-            if process.isRunning {
+            if sem.wait(timeout: .now() + timeout) == .timedOut {
                 process.terminate()
-                process.waitUntilExit()
+                _ = sem.wait(timeout: .now() + 1)
                 return nil
             }
         } else {
-            process.waitUntilExit()
+            _ = sem.wait(timeout: .distantFuture)
         }
 
         if checkStatus && process.terminationStatus != 0 {

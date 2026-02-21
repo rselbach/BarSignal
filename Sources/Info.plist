@@ -22,7 +22,5 @@
     <string>ePrj/6ZMfGvkCXTYRq+X0H9Ukshi3Wx3+swNSi75Tio=</string>
     <key>NSLocationWhenInUseUsageDescription</key>
     <string>BarSignal needs location access to read your WiFi network name (SSID). Apple requires location permission for WiFi info access.</string>
-    <key>NSLocationUsageDescription</key>
-    <string>BarSignal needs location access to read your WiFi network name (SSID). Apple requires location permission for WiFi info access.</string>
 </dict>
 </plist>

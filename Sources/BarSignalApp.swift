@@ -1,5 +1,5 @@
-import CoreLocation
 import SwiftUI
+import CoreLocation
 
 class LocationManager: NSObject, CLLocationManagerDelegate, ObservableObject {
     private let manager = CLLocationManager()
@@ -12,11 +12,10 @@ class LocationManager: NSObject, CLLocationManagerDelegate, ObservableObject {
     
     private func requestPermission() {
         if manager.authorizationStatus == .notDetermined {
-            manager.requestAlwaysAuthorization()
-            manager.startUpdatingLocation()
+            manager.requestWhenInUseAuthorization()
         }
     }
-    
+
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         if manager.authorizationStatus == .authorized || manager.authorizationStatus == .authorizedAlways {
             manager.stopUpdatingLocation()

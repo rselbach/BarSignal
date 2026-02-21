@@ -177,17 +177,20 @@ class NetworkMonitor: ObservableObject {
         if shouldUpdateHeavy {
             lastHeavyUpdate = now
             let gatewaySnapshot = await getCachedGateways(now)
-            async let router: Bool = updateRouterStats(gateways: gatewaySnapshot)
+            async let routerTask: Bool = updateRouterStats(gateways: gatewaySnapshot)
             if allowExternalChecks {
-                async let internet: Bool = updateInternetStats(gateways: gatewaySnapshot)
-                async let dns: Bool = updateDNSStats()
-                let heavySuccess = await router && internet && dns
+                async let internetTask: Bool = updateInternetStats(gateways: gatewaySnapshot)
+                async let dnsTask: Bool = updateDNSStats()
+                let routerResult = await routerTask
+                let internetResult = await internetTask
+                let dnsResult = await dnsTask
+                let heavySuccess = routerResult && internetResult && dnsResult
                 recordHeavyResult(success: heavySuccess)
                 _ = await network
             } else {
                 internetStats = nil
                 dnsStats = nil
-                recordHeavyResult(success: await router)
+                recordHeavyResult(success: await routerTask)
                 _ = await network
             }
         } else {
@@ -278,7 +281,7 @@ class NetworkMonitor: ObservableObject {
             rssi: iface.rssiValue(),
             noise: iface.noiseMeasurement(),
             txRate: iface.transmitRate()
-        }
+        )
     }
 
     private func updateRouterStats(gateways: NetworkOperations.DefaultGateways) async -> Bool {

@@ -259,7 +259,7 @@ class NetworkMonitor: ObservableObject {
 
         let operation = ops
         let ping = await Task.detached(priority: .utility) {
-            operation.pingHost(gateway)
+            await operation.pingHost(gateway)
         }.value
 
         if var existing = routerStats, existing.ip == gateway {
@@ -289,7 +289,7 @@ class NetworkMonitor: ObservableObject {
         let host = gateways.ipv4 != nil ? "1.1.1.1" : "2606:4700:4700::1111"
         let operation = ops
         let ping = await Task.detached(priority: .utility) {
-            operation.pingHost(host)
+            await operation.pingHost(host)
         }.value
 
         if var existing = internetStats, existing.ip == host {
@@ -318,7 +318,7 @@ class NetworkMonitor: ObservableObject {
 
         let operation = ops
         let lookup = await Task.detached(priority: .utility) {
-            operation.measureDNSLookup(dnsServer: dns)
+            await operation.measureDNSLookup(dnsServer: dns)
         }.value
 
         if var existing = dnsStats, existing.ip == dns {
@@ -339,7 +339,7 @@ class NetworkMonitor: ObservableObject {
         let snapshot = await getInterfaceSnapshot(now)
         let operation = ops
         let statsTask = Task.detached(priority: .utility) {
-            operation.getInterfaceStats(snapshot.interfaceName)
+            await operation.getInterfaceStats(snapshot.interfaceName)
         }
 
         var publicIP: String?
@@ -349,7 +349,7 @@ class NetworkMonitor: ObservableObject {
                 publicIP = cached.ip
             } else {
                 publicIP = await Task.detached(priority: .utility) {
-                    operation.getPublicIP()
+                    await operation.getPublicIP()
                 }.value
                 if let ip = publicIP {
                     publicIPCache = (ip, Date())

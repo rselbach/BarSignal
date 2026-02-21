@@ -66,6 +66,10 @@ actor NetworkOperations {
             case .none:
                 break
             }
+
+            if ipv4 != nil && ipv6 != nil {
+                break
+            }
         }
 
         return DefaultGateways(ipv4: ipv4, ipv6: ipv6)
@@ -243,12 +247,21 @@ actor NetworkOperations {
 
         var bytesIn: UInt64 = 0
         var bytesOut: UInt64 = 0
+        var isCollectingInterface = false
 
         let lines = output.components(separatedBy: "\n")
         for line in lines.dropFirst() {
             let parts = line.split(separator: " ", omittingEmptySubsequences: true)
             guard parts.count >= 10 else { continue }
-            guard String(parts[0]) == interface else { continue }
+            let interfaceName = String(parts[0])
+            if interfaceName != interface {
+                if isCollectingInterface {
+                    break
+                }
+                continue
+            }
+
+            isCollectingInterface = true
 
             let inBytes = UInt64(parts[6]) ?? 0
             let outBytes = UInt64(parts[9]) ?? 0

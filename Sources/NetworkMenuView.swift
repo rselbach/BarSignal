@@ -23,6 +23,8 @@ struct NetworkMenuView: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismiss) private var dismiss
     @State private var copiedIP = false
+    @State private var isRefreshing = false
+    private static let timeFormatter = RelativeDateTimeFormatter()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -79,6 +81,15 @@ struct NetworkMenuView: View {
             Text("Network diagnostics at a glance")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            if let lastRefreshDate = monitor.lastRefreshDate {
+                Text("Updated \(Self.timeFormatter.localizedString(for: lastRefreshDate, relativeTo: Date()))")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            } else {
+                Text("Updating…")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
         }
     }
 
@@ -328,10 +339,24 @@ struct NetworkMenuView: View {
 
     private var footerSection: some View {
         HStack {
-            Button("Refresh") {
-                Task { await monitor.refresh() }
+            Button {
+                guard !isRefreshing else { return }
+                isRefreshing = true
+                Task {
+                    await monitor.refresh()
+                    isRefreshing = false
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    if isRefreshing {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+                    Text("Refresh")
+                }
             }
             .buttonStyle(.borderless)
+            .disabled(isRefreshing)
 
             Spacer()
 

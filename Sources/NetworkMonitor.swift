@@ -8,6 +8,7 @@ class NetworkMonitor: ObservableObject {
     @Published var internetStats: HostStats?
     @Published var dnsStats: DNSStats?
     @Published var networkInfo: NetworkInfo?
+    @Published var lastRefreshDate: Date?
 
     private var refreshTask: Task<Void, Never>?
     private let historySize = 30
@@ -173,6 +174,8 @@ class NetworkMonitor: ObservableObject {
         } else {
             _ = await network
         }
+
+        lastRefreshDate = Date()
     }
 
     private func updateWiFiInfo() async {

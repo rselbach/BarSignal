@@ -41,24 +41,32 @@ struct NetworkMenuView: View {
 
             if let network = monitor.networkInfo {
                 networkSection(network)
+            } else {
+                placeholderSection("Network", detail: "Collecting network information…")
             }
 
             Divider().padding(.vertical, 8)
 
             if let router = monitor.routerStats {
                 routerSection(router)
+            } else {
+                placeholderSection("Router", detail: "Waiting for ping sample…")
             }
 
             Divider().padding(.vertical, 8)
 
             if let internet = monitor.internetStats {
                 internetSection(internet)
+            } else if monitor.networkInfo != nil {
+                placeholderSection("Internet", detail: "No external result yet")
             }
 
             Divider().padding(.vertical, 8)
 
             if let dns = monitor.dnsStats {
                 dnsSection(dns)
+            } else if monitor.networkInfo != nil {
+                placeholderSection("DNS", detail: "No external result yet")
             }
 
             Divider().padding(.vertical, 8)
@@ -460,6 +468,17 @@ struct NetworkMenuView: View {
         case 0..<50: return .metricGreen
         case 50..<100: return .metricYellow
         default: return .metricOrange
+        }
+    }
+
+    @ViewBuilder
+    private func placeholderSection(_ title: String, detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.system(.body, weight: .semibold))
+            Text(detail)
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
 

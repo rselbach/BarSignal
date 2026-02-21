@@ -1,4 +1,5 @@
 import CoreWLAN
+import CoreLocation
 import Foundation
 
 @MainActor
@@ -242,7 +243,13 @@ class NetworkMonitor: ObservableObject {
         }
 
         guard let ssid = iface.ssid() else {
-            needsLocationForWifi = true
+            let locationStatus = CLLocationManager.authorizationStatus()
+            switch locationStatus {
+            case .notDetermined, .restricted, .denied:
+                needsLocationForWifi = true
+            default:
+                needsLocationForWifi = false
+            }
             return nil
         }
 

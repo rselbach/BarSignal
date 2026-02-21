@@ -11,11 +11,19 @@ class NetworkMonitor: ObservableObject {
 
     private var refreshTask: Task<Void, Never>?
     private let historySize = 30
-    private let heavyRefreshInterval: TimeInterval = 8
+    private let activeRefreshInterval: TimeInterval = 1.5
+    private let idleRefreshInterval: TimeInterval = 4
+    private let heavyRefreshIntervalActive: TimeInterval = 4
+    private let heavyRefreshIntervalIdle: TimeInterval = 10
     private let interfaceSnapshotDuration: TimeInterval = 10
     private let gatewayCacheDuration: TimeInterval = 8
+    private let failureBackoffBaseDelay: TimeInterval = 5
+    private let failureBackoffMaxDelay: TimeInterval = 60
     private var publicIPCache: (ip: String, fetchedAt: Date)?
     private let publicIPCacheDuration: TimeInterval = 300
+    private var isMenuOpen = false
+    private var lastFailureBackoffUntil = Date.distantPast
+    private var consecutiveFailures = 0
 
     private let ops = NetworkOperations()
     private var lastHeavyUpdate = Date.distantPast
@@ -127,30 +135,40 @@ class NetworkMonitor: ObservableObject {
         refreshTask = Task {
             while !Task.isCancelled {
                 await refresh()
-                try? await Task.sleep(for: .seconds(2))
+                let now = Date()
+                let delay = refreshDelay(for: now)
+                try? await Task.sleep(for: .seconds(delay))
             }
         }
+    }
+
+    func setMenuOpen(_ isOpen: Bool) {
+        isMenuOpen = isOpen
     }
 
     func refresh() async {
         await updateWiFiInfo()
         let now = Date()
-        let shouldUpdateHeavy = now.timeIntervalSince(lastHeavyUpdate) >= heavyRefreshInterval
+        let shouldUpdateHeavy = !isFailureBackoffActive(at: now)
+            && now.timeIntervalSince(lastHeavyUpdate) >= heavyRefreshInterval()
 
         async let network: Void = updateNetworkInfo()
 
         if shouldUpdateHeavy {
             lastHeavyUpdate = now
-            let gateways = await getCachedGateways(now)
-            async let router: Void = updateRouterStats(gateways: gateways)
+            let gatewaySnapshot = await getCachedGateways(now)
+            async let router: Bool = updateRouterStats(gateways: gatewaySnapshot)
             if allowExternalChecks {
-                async let internet: Void = updateInternetStats(gateways: gateways)
-                async let dns: Void = updateDNSStats()
-                _ = await (router, internet, dns, network)
+                async let internet: Bool = updateInternetStats(gateways: gatewaySnapshot)
+                async let dns: Bool = updateDNSStats()
+                let heavySuccess = await router && internet && dns
+                recordHeavyResult(success: heavySuccess)
+                _ = await network
             } else {
                 internetStats = nil
                 dnsStats = nil
-                _ = await (router, network)
+                recordHeavyResult(success: await router)
+                _ = await network
             }
         } else {
             _ = await network
@@ -230,13 +248,16 @@ class NetworkMonitor: ObservableObject {
         return nil
     }
 
-    private func updateRouterStats(gateways: NetworkOperations.DefaultGateways) async {
+    private func updateRouterStats(gateways: NetworkOperations.DefaultGateways) async -> Bool {
         guard let gateway = gateways.ipv4 ?? gateways.ipv6 else {
             routerStats = nil
-            return
+            return false
         }
 
-        let ping = await ops.pingHost(gateway)
+        let operation = ops
+        let ping = await Task.detached(priority: .utility) {
+            operation.pingHost(gateway)
+        }.value
 
         if var existing = routerStats, existing.ip == gateway {
             existing.pingHistory.append(ping)
@@ -247,21 +268,26 @@ class NetworkMonitor: ObservableObject {
         } else {
             routerStats = HostStats(ip: gateway, pingHistory: [ping])
         }
+
+        return ping != nil
     }
 
-    private func updateInternetStats(gateways: NetworkOperations.DefaultGateways) async {
+    private func updateInternetStats(gateways: NetworkOperations.DefaultGateways) async -> Bool {
         guard allowExternalChecks else {
             internetStats = nil
-            return
+            return true
         }
 
         guard gateways.ipv4 != nil || gateways.ipv6 != nil else {
             internetStats = nil
-            return
+            return false
         }
 
         let host = gateways.ipv4 != nil ? "1.1.1.1" : "2606:4700:4700::1111"
-        let ping = await ops.pingHost(host)
+        let operation = ops
+        let ping = await Task.detached(priority: .utility) {
+            operation.pingHost(host)
+        }.value
 
         if var existing = internetStats, existing.ip == host {
             existing.pingHistory.append(ping)
@@ -272,20 +298,25 @@ class NetworkMonitor: ObservableObject {
         } else {
             internetStats = HostStats(ip: host, pingHistory: [ping])
         }
+
+        return ping != nil
     }
 
-    private func updateDNSStats() async {
+    private func updateDNSStats() async -> Bool {
         guard allowExternalChecks else {
             dnsStats = nil
-            return
+            return true
         }
 
         guard let dns = await ops.getFirstDNS() else {
             dnsStats = nil
-            return
+            return false
         }
 
-        let lookup = await ops.measureDNSLookup(dnsServer: dns)
+        let operation = ops
+        let lookup = await Task.detached(priority: .utility) {
+            operation.measureDNSLookup(dnsServer: dns)
+        }.value
 
         if var existing = dnsStats, existing.ip == dns {
             existing.lookupHistory.append(lookup)
@@ -296,20 +327,27 @@ class NetworkMonitor: ObservableObject {
         } else {
             dnsStats = DNSStats(ip: dns, lookupHistory: [lookup])
         }
+
+        return lookup != nil
     }
 
     private func updateNetworkInfo() async {
         let now = Date()
-        let interfaces = await getCachedInterfaces(now)
-        let interfaceName = await getCachedPrimaryInterface(now)
+        let snapshot = await getInterfaceSnapshot(now)
+        let operation = ops
+        let statsTask = Task.detached(priority: .utility) {
+            operation.getInterfaceStats(snapshot.interfaceName)
+        }
 
         var publicIP: String?
         if allowExternalChecks {
             if let cached = publicIPCache,
-               Date().timeIntervalSince(cached.fetchedAt) < publicIPCacheDuration {
+               now.timeIntervalSince(cached.fetchedAt) < publicIPCacheDuration {
                 publicIP = cached.ip
             } else {
-                publicIP = await ops.getPublicIP()
+                publicIP = await Task.detached(priority: .utility) {
+                    operation.getPublicIP()
+                }.value
                 if let ip = publicIP {
                     publicIPCache = (ip, Date())
                 }
@@ -319,15 +357,24 @@ class NetworkMonitor: ObservableObject {
             publicIP = nil
         }
 
-        let stats = await ops.getInterfaceStats(interfaceName)
+        let stats = await statsTask.value
 
         networkInfo = NetworkInfo(
-            interfaces: interfaces,
+            interfaces: snapshot.interfaces,
             publicIP: publicIP,
-            interfaceName: interfaceName,
+            interfaceName: snapshot.interfaceName,
             bytesIn: stats.bytesIn,
             bytesOut: stats.bytesOut
         )
+    }
+
+    private func getInterfaceSnapshot(_ now: Date) async -> (
+        interfaces: [(name: String, addresses: [String])],
+        interfaceName: String
+    ) {
+        async let interfaces = getCachedInterfaces(now)
+        async let interfaceName = getCachedPrimaryInterface(now)
+        return await (interfaces: interfaces, interfaceName: interfaceName)
     }
 
     private func getCachedInterfaces(_ now: Date) async -> [(name: String, addresses: [String])] {
@@ -361,5 +408,50 @@ class NetworkMonitor: ObservableObject {
         gatewayCache = gateways
         lastGatewayLookup = now
         return gateways
+    }
+
+    private func refreshDelay(for now: Date) -> TimeInterval {
+        if isFailureBackoffActive(at: now) {
+            return max(visibleRefreshInterval(), failureBackoffRemaining(at: now))
+        }
+        return visibleRefreshInterval()
+    }
+
+    private func visibleRefreshInterval() -> TimeInterval {
+        if isMenuOpen {
+            return activeRefreshInterval
+        }
+        return idleRefreshInterval
+    }
+
+    private func heavyRefreshInterval() -> TimeInterval {
+        if isMenuOpen {
+            return heavyRefreshIntervalActive
+        }
+        return heavyRefreshIntervalIdle
+    }
+
+    private func isFailureBackoffActive(at now: Date) -> Bool {
+        now < lastFailureBackoffUntil
+    }
+
+    private func failureBackoffRemaining(at now: Date) -> TimeInterval {
+        max(0, lastFailureBackoffUntil.timeIntervalSince(now))
+    }
+
+    private func recordHeavyResult(success: Bool) {
+        if success {
+            consecutiveFailures = 0
+            lastFailureBackoffUntil = .distantPast
+            return
+        }
+
+        consecutiveFailures += 1
+        let exponent = max(0, Double(consecutiveFailures - 1))
+        let delay = min(
+            failureBackoffBaseDelay * pow(2.0, exponent),
+            failureBackoffMaxDelay
+        )
+        lastFailureBackoffUntil = Date().addingTimeInterval(delay)
     }
 }

@@ -64,6 +64,12 @@ struct NetworkMenuView: View {
         }
         .padding()
         .frame(width: 340)
+        .onAppear {
+            monitor.setMenuOpen(true)
+        }
+        .onDisappear {
+            monitor.setMenuOpen(false)
+        }
     }
 
     private var headerSection: some View {

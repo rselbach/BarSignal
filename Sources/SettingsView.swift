@@ -6,8 +6,8 @@ import os
 
 struct SettingsView: View {
     @ObservedObject var updaterController: UpdaterController
-    @AppStorage("launchAtLogin") private var launchAtLogin = false
-    @AppStorage("allowExternalChecks") private var allowExternalChecks = true
+    @AppStorage(AppSettings.Keys.launchAtLogin) private var launchAtLogin = false
+    @AppStorage(AppSettings.Keys.allowExternalChecks) private var allowExternalChecks = true
     private let logger = Logger(subsystem: "com.rselbach.barsignal", category: "SettingsView")
     @Environment(\.dismiss) private var dismiss
     @State private var launchAtLoginError: String?

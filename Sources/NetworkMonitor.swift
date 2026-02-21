@@ -34,7 +34,7 @@ class NetworkMonitor: ObservableObject {
     private var gatewayCache = NetworkOperations.DefaultGateways(ipv4: nil, ipv6: nil)
 
     private var allowExternalChecks: Bool {
-        UserDefaults.standard.bool(forKey: "allowExternalChecks")
+        UserDefaults.standard.bool(forKey: AppSettings.Keys.allowExternalChecks)
     }
 
     struct WiFiInfo {

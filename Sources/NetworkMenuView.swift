@@ -109,15 +109,22 @@ struct NetworkMenuView: View {
     }
 
     private var noWifiView: some View {
-        HStack {
+        VStack(alignment: .leading, spacing: 8) {
             Image(systemName: "wifi.slash")
                 .foregroundStyle(.secondary)
             if monitor.needsLocationForWifi {
-                Text("Location permission needed for Wi-Fi SSID")
+                HStack(spacing: 4) {
+                    Text("Location permission needed for Wi-Fi SSID")
+                        .foregroundStyle(.secondary)
+                    Button("Open Settings") {
+                        openLocationSettings()
+                    }
+                    .buttonStyle(.link)
+                }
             } else {
                 Text("Not connected to WiFi")
+                    .foregroundStyle(.secondary)
             }
-                .foregroundStyle(.secondary)
         }
     }
 
@@ -498,6 +505,12 @@ struct NetworkMenuView: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                 copiedIP = false
             }
+        }
+    }
+
+    private func openLocationSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices") {
+            NSWorkspace.shared.open(url)
         }
     }
 }

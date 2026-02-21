@@ -158,6 +158,11 @@ class NetworkMonitor: ObservableObject {
 
     func setMenuOpen(_ isOpen: Bool) {
         isMenuOpen = isOpen
+        if isOpen {
+            Task {
+                await refresh()
+            }
+        }
     }
 
     func refresh() async {
@@ -169,32 +174,35 @@ class NetworkMonitor: ObservableObject {
 
         await updateWiFiInfo()
         let now = Date()
+        let shouldCollectDetailedStats = isMenuOpen || networkInfo == nil
         let shouldUpdateHeavy = !isFailureBackoffActive(at: now)
             && now.timeIntervalSince(lastHeavyUpdate) >= heavyRefreshInterval()
 
-        async let network: Void = updateNetworkInfo()
+        if shouldCollectDetailedStats {
+            async let network: Void = updateNetworkInfo()
 
-        if shouldUpdateHeavy {
-            lastHeavyUpdate = now
-            let gatewaySnapshot = await getCachedGateways(now)
-            async let routerTask: Bool = updateRouterStats(gateways: gatewaySnapshot)
-            if allowExternalChecks {
-                async let internetTask: Bool = updateInternetStats(gateways: gatewaySnapshot)
-                async let dnsTask: Bool = updateDNSStats()
-                let routerResult = await routerTask
-                let internetResult = await internetTask
-                let dnsResult = await dnsTask
-                let heavySuccess = routerResult && internetResult && dnsResult
-                recordHeavyResult(success: heavySuccess)
-                _ = await network
+            if shouldUpdateHeavy {
+                lastHeavyUpdate = now
+                let gatewaySnapshot = await getCachedGateways(now)
+                async let routerTask: Bool = updateRouterStats(gateways: gatewaySnapshot)
+                if allowExternalChecks {
+                    async let internetTask: Bool = updateInternetStats(gateways: gatewaySnapshot)
+                    async let dnsTask: Bool = updateDNSStats()
+                    let routerResult = await routerTask
+                    let internetResult = await internetTask
+                    let dnsResult = await dnsTask
+                    let heavySuccess = routerResult && internetResult && dnsResult
+                    recordHeavyResult(success: heavySuccess)
+                    _ = await network
+                } else {
+                    internetStats = nil
+                    dnsStats = nil
+                    recordHeavyResult(success: await routerTask)
+                    _ = await network
+                }
             } else {
-                internetStats = nil
-                dnsStats = nil
-                recordHeavyResult(success: await routerTask)
                 _ = await network
             }
-        } else {
-            _ = await network
         }
 
         lastRefreshDate = Date()

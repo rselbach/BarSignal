@@ -46,7 +46,9 @@ package: release
     fi
 
     # fix rpath for Sparkle
-    install_name_tool -add_rpath @executable_path/../Frameworks "{{app_bundle}}/Contents/MacOS/{{app_name}}" 2>/dev/null || true
+    if ! install_name_tool -add_rpath @executable_path/../Frameworks "{{app_bundle}}/Contents/MacOS/{{app_name}}"; then
+        echo "Warning: unable to add Sparkle rpath. Validate executable linkage later."
+    fi
 
     # copy app icon from asset catalog
     icon_src="Sources/Assets.xcassets/AppIcon.appiconset/icon_512x512@2x.png"
@@ -56,7 +58,9 @@ package: release
             name=$(basename "$f" | sed 's/icon_/icon_/')
             cp "$f" "{{app_bundle}}/Contents/Resources/AppIcon.iconset/$name"
         done
-        iconutil -c icns "{{app_bundle}}/Contents/Resources/AppIcon.iconset" -o "{{app_bundle}}/Contents/Resources/AppIcon.icns" 2>/dev/null || true
+        if ! iconutil -c icns "{{app_bundle}}/Contents/Resources/AppIcon.iconset" -o "{{app_bundle}}/Contents/Resources/AppIcon.icns"; then
+            echo "Warning: iconutil failed; continuing without regenerated AppIcon.icns."
+        fi
         rm -rf "{{app_bundle}}/Contents/Resources/AppIcon.iconset"
     fi
 
